@@ -70,6 +70,11 @@ export interface Mission extends MissionDraft {
   readonly rememberCaller?: boolean;
   /** When a `scheduled` mission is dialed again (ADR 0021); absent otherwise. */
   readonly nextAttemptAt?: string;
+  /**
+   * A time the caller chose for the next try (ADR 0022): it is kept even outside the default business
+   * hours. Cleared once that try is dialed.
+   */
+  readonly chosenAt?: string;
 }
 
 export interface Consult {
@@ -162,7 +167,7 @@ export function cancelMission(mission: Mission): Mission {
   if (mission.status === 'cancelled') return mission;
   if (mission.status !== 'draft' && mission.status !== 'confirmed' && mission.status !== 'scheduled')
     throw new MissionError([`a ${mission.status} mission cannot be cancelled`]);
-  const { nextAttemptAt: _dropped, ...rest } = mission;
+  const { nextAttemptAt: _dropped, chosenAt: _chosen, ...rest } = mission;
   return { ...rest, status: 'cancelled' };
 }
 
@@ -170,7 +175,7 @@ export function cancelMission(mission: Mission): Mission {
 export function startCalling(mission: Mission, now: Date): Mission {
   if (mission.status !== 'confirmed' && mission.status !== 'scheduled')
     throw new MissionError([`a ${mission.status} mission cannot be dialed`]);
-  const { nextAttemptAt: _dropped, ...rest } = mission;
+  const { nextAttemptAt: _dropped, chosenAt: _chosen, ...rest } = mission;
   return {
     ...rest,
     status: 'calling',
@@ -214,7 +219,7 @@ export function failMission(mission: Mission, reason: string, now: Date): Missio
   if (mission.status === 'completed' || mission.status === 'failed') return mission;
   if (mission.status !== 'calling' && mission.status !== 'confirmed' && mission.status !== 'scheduled')
     throw new MissionError([`a ${mission.status} mission cannot fail`]);
-  const { nextAttemptAt: _dropped, ...rest } = mission;
+  const { nextAttemptAt: _dropped, chosenAt: _chosen, ...rest } = mission;
   return { ...rest, status: 'failed', failure: reason, finishedAt: now.toISOString() };
 }
 
@@ -289,4 +294,20 @@ export function needsNotification(mission: Mission): boolean {
 
 export function markNotified(mission: Mission, now: Date): Mission {
   return { ...mission, notifiedAt: now.toISOString() };
+}
+
+/**
+ * The caller chose when the call should be made (ADR 0022): on a draft, the first try waits for it; on a
+ * scheduled mission, it replaces the next try. `failure` then says it waits at the caller's request.
+ */
+export function chooseCallTime(mission: Mission, at: Date): Mission {
+  if (mission.status === 'draft') return { ...mission, chosenAt: at.toISOString() };
+  if (mission.status !== 'scheduled')
+    throw new MissionError([`a ${mission.status} mission cannot be moved: it is not waiting`]);
+  return { ...mission, failure: 'requested', nextAttemptAt: at.toISOString(), chosenAt: at.toISOString() };
+}
+
+/** Calls of this caller that are waiting for a later try: they can still be moved or cancelled. */
+export function isPending(mission: Mission): boolean {
+  return mission.status === 'scheduled';
 }

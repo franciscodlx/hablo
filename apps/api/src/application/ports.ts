@@ -52,6 +52,8 @@ export interface MissionRepository {
   dialsSince(requesterPhone: string | null, since: Date): Promise<number>;
   /** Scheduled missions whose next try is at or before `now`, oldest first (ADR 0021). */
   dueBefore(now: Date): Promise<readonly Mission[]>;
+  /** This caller's missions waiting for a later try, soonest first (ADR 0022). */
+  pendingFor(requesterPhone: string): Promise<readonly Mission[]>;
 }
 
 /**

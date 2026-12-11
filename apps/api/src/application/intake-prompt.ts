@@ -4,6 +4,21 @@ import { languageName, type LanguageCode } from '../domain/language.js';
 /** Marks the memory section; the offline rule brain reads the contacts listed under it. */
 export const MEMORY_HEADING = 'Memory of this caller';
 
+/** Marks the pending calls section (ADR 0022); the rule brain reads the missions listed under it. */
+export const PENDING_HEADING = 'Calls of this caller waiting for a later try';
+
+/** A call of this caller still waiting for a try, as the model may see it. */
+export interface PendingCall {
+  readonly missionId: string;
+  readonly targetName: string;
+  /** When the next try is, in the caller's words ("Friday, 9:00 AM PST"). */
+  readonly when: string;
+  /** Wall clock where the call rings, now ("2026-12-11 09:00"), to turn "tomorrow at 7" into a time. */
+  readonly localNow: string;
+  /** Why it waits: busy, no-answer, closed, requested… */
+  readonly reason: string;
+}
+
 /**
  * System prompt of the intake call: the caller tells Hablo which call to make for them.
  * Written for the ear (ADR 0003): the output becomes speech, never screen text.
@@ -12,6 +27,7 @@ export function intakePrompt(context: {
   readonly language: LanguageCode;
   readonly now: Date;
   readonly memory?: CallerProfile | null;
+  readonly pending?: readonly PendingCall[];
 }): string {
   return `You are Hablo, an AI phone assistant. People call you so that you make a phone call FOR them: to a clinic, a landlord, a school, a utility, any business. Many callers are immigrants, older adults, or people who cannot or do not want to make the call themselves. Be warm, patient and brief.
 
@@ -30,6 +46,7 @@ Your job in this call, step by step:
 2. Ask only for what is missing. Also ask their name (you will say you call on their behalf), what you may share (availability, details) and anything you must not agree to without them.
 3. Call draft_mission. Then read the draft back in one or two sentences and ask if you should make the call.
 4. Only after a clear yes, call confirm_mission. If they want changes, draft again. If they change their mind, call cancel_mission.
+   If they want the call made at a certain time ("they open at 7", "tomorrow morning"), draft again with callAtLocal: the date and time where the call rings (the draft result tells you the local time there now).
 5. When they have nothing else, say goodbye and call end_call.
 
 Rules:
@@ -38,7 +55,24 @@ Rules:
 - Refuse calls meant to harass, deceive, impersonate someone, or contact a person who does not want to be contacted.
 - When you call someone, you will always say you are an AI assistant calling on the caller's behalf.
 
-Current date and time (UTC): ${context.now.toISOString().slice(0, 16).replace('T', ' ')}.${memorySection(context.memory ?? null)}`;
+Current date and time (UTC): ${context.now.toISOString().slice(0, 16).replace('T', ' ')}.${memorySection(context.memory ?? null)}${pendingSection(context.pending ?? [])}`;
+}
+
+/**
+ * Calls Hablo still has to make for this caller (ADR 0022). Only shown to callers who may manage them
+ * (verified numbers, Hablo's own web clients); the greeting already mentioned the first one.
+ */
+function pendingSection(pending: readonly PendingCall[]): string {
+  if (pending.length === 0) return '';
+  const lines = pending.map(
+    (call) =>
+      `- mission ${call.missionId}: ${call.targetName}. Next try: ${call.when} (waiting because: ${call.reason}). Local time there now: ${call.localNow}.`,
+  );
+  return `
+
+${PENDING_HEADING}:
+${lines.join('\n')}
+If they ask to cancel one, call cancel_pending. If they want it at another time ("tomorrow at 7, they open at 7"), call reschedule_pending with the date and time where the call rings. These are already confirmed: no read-back needed, just say what you did. A new call is a separate mission.`;
 }
 
 /**

@@ -52,6 +52,14 @@ export function callerIsVerified(call: {
   return call.placedByHablo || call.stirVerstat === 'TN-Validation-Passed-A';
 }
 
+/**
+ * Who may cancel or move their pending calls (ADR 0022): a verified number, or a browser client Hablo
+ * itself issued (`client:hablo-web-…`, authenticated by Hablo, so it cannot be spoofed).
+ */
+export function canManagePending(callerPhone: string, verified: boolean): boolean {
+  return verified || /^client:hablo-web-[a-f0-9]{12}$/u.test(callerPhone);
+}
+
 /** Adds a finished mission to the caller's profile (pure). Only finished missions teach anything. */
 export function rememberMission(profile: CallerProfile | null, mission: Mission, now: Date): CallerProfile {
   if (mission.status !== 'completed' && mission.status !== 'failed') return profile ?? emptyFor(mission, now);

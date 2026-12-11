@@ -113,6 +113,11 @@ export function App() {
         language={language}
         clientId={textClients.load(route[1])}
         banner={voiceBanner}
+        onCallAgain={async () => {
+          const call = await api.startTextCall(language, { conversationId: route[1] ?? '', key });
+          textClients.save(call.conversationId, call.clientId);
+          open(call.conversationId, call.liveKey);
+        }}
       />
     );
   } else if (url.pathname === '/insights' && key !== null) {

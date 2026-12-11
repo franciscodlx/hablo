@@ -45,8 +45,9 @@ export default defineConfig({
       MAX_CONCURRENT_CALLS: '20',
       // Every test starts its calls from the same machine.
       WEB_CALLS_PER_IP: '20',
-      // The demo clinic's busy line is tried again within seconds (ADR 0021).
-      RETRY_BUSY_SECONDS: '2',
+      // The demo clinic's busy line is tried again within seconds (ADR 0021): long enough to call Hablo
+      // back about it first (ADR 0022).
+      RETRY_BUSY_SECONDS: '8',
       RETRY_POLL_SECONDS: '1',
       LOG_LEVEL: 'error',
     },

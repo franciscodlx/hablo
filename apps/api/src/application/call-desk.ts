@@ -9,14 +9,17 @@ import {
   callbackOpening,
   consultOpening,
   outboundOpening,
+  pendingGreeting,
   phrasesFor,
   welcomeBack,
+  whenWords,
 } from '../domain/phrases.js';
-import { type CallerProfile, callerIsVerified, isStale } from '../domain/caller-memory.js';
+import { type CallerProfile, callerIsVerified, canManagePending, isStale } from '../domain/caller-memory.js';
+import { chosenTimeZone, localClockText } from '../domain/chosen-time.js';
 import { CallSession, type CallSessionOptions, type TurnSample } from './call-session.js';
 import { type ConsultBroker, relayAnswerTool } from './consult-broker.js';
 import { callbackPrompt, consultPrompt, simulatedCallerPrompt } from './follow-up-prompts.js';
-import { intakePrompt } from './intake-prompt.js';
+import { intakePrompt, type PendingCall } from './intake-prompt.js';
 import { type LiveFeed, type LiveLeg } from './live.js';
 import { type MissionDispatcher } from './mission-dispatcher.js';
 import { missionPrompt } from './mission-prompt.js';
@@ -159,13 +162,42 @@ export class CallDesk {
       return { kind: 'busy', language, message: phrases.busy };
     }
     if (this.atCapacity(call.callSid)) return { kind: 'busy', language, message: phrases.busy };
-    const greeting = greetingFor(language, memory);
+    const pending = await this.pending(callerPhone, verified, language);
+    const greeting = greetingFor(language, memory, pending);
     return this.connect(
       call.callSid,
       { kind: 'intake', callerPhone, language, ...(verified ? { verified: true } : {}) },
       language,
       greeting,
     );
+  }
+
+  /**
+   * The caller's calls waiting for a later try (ADR 0022), if they may manage them. Never fails the call.
+   */
+  private async pending(
+    callerPhone: string,
+    verified: boolean,
+    language: LanguageCode,
+  ): Promise<readonly PendingCall[]> {
+    if (!canManagePending(callerPhone, verified)) return [];
+    try {
+      const now = this.deps.clock.now();
+      const missions = await this.deps.missions.pendingFor(callerPhone);
+      return missions.map((mission) => ({
+        missionId: mission.id,
+        targetName: mission.targetName,
+        when: whenWords(language, new Date(mission.nextAttemptAt ?? now), callerPhone, mission.targetPhone),
+        localNow: localClockText(now, chosenTimeZone(mission.targetPhone, callerPhone)),
+        reason: mission.failure ?? 'scheduled',
+      }));
+    } catch (error) {
+      this.deps.logger.warn(
+        { err: error instanceof Error ? error.message : String(error) },
+        'pending calls unavailable',
+      );
+      return [];
+    }
   }
 
   /** The caller's memory, unless there is none, it expired, or memory is off. Never fails the call. */
@@ -382,15 +414,19 @@ export class CallDesk {
       const language = purpose.language;
       const verified = purpose.verified === true;
       const memory = verified ? await this.recall(purpose.callerPhone) : null;
+      const pending = await this.pending(purpose.callerPhone, verified, language);
       return {
         conversationId: callSid,
         leg: 'intake',
         callerPhone: purpose.callerPhone,
         language,
-        greeting: greetingFor(language, memory),
+        greeting: greetingFor(language, memory, pending),
         greetingBy: 'relay',
-        tools: intakeTools(this.deps, { verified }),
-        systemPrompt: (context) => intakePrompt({ ...context, memory }),
+        tools: intakeTools(this.deps, {
+          verified,
+          managesPending: canManagePending(purpose.callerPhone, verified),
+        }),
+        systemPrompt: (context) => intakePrompt({ ...context, memory, pending }),
       };
     }
     if (purpose.kind === 'receptionist') return this.receptionistProfile();
@@ -459,8 +495,20 @@ export class CallDesk {
 }
 
 /** The intake greeting: by name for a remembered caller (ADR 0019), the standard one otherwise. */
-function greetingFor(language: LanguageCode, memory: CallerProfile | null): string {
+function greetingFor(
+  language: LanguageCode,
+  memory: CallerProfile | null,
+  pending: readonly PendingCall[] = [],
+): string {
   const name = memory?.name ?? null;
+  const next = pending[0];
+  if (next !== undefined)
+    return pendingGreeting(language, {
+      name,
+      remembers: memory !== null,
+      targetName: next.targetName,
+      when: next.when,
+    });
   return name === null ? phrasesFor(language).greeting : welcomeBack(language, name);
 }
 

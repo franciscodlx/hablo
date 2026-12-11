@@ -97,8 +97,12 @@ export class MissionDispatcher {
       return (await missions.findById(mission.id)) ?? failed;
     }
 
-    // A real place that is closed now gets its first (or next) try when it opens (ADR 0021).
-    const opening = planFirstCall(mission, now, settings.retry, decision.keepsHours);
+    // A time the caller chose wins (ADR 0022); otherwise a real place that is closed now gets its first
+    // (or next) try when it opens (ADR 0021).
+    const chosen = mission.chosenAt === undefined ? null : new Date(mission.chosenAt);
+    if (chosen !== null && chosen.getTime() > now.getTime())
+      return this.schedule(mission, 'requested', chosen);
+    const opening = chosen === null ? planFirstCall(mission, now, settings.retry, decision.keepsHours) : null;
     if (opening === 'too-late') {
       logger.info({ missionId: mission.id }, 'mission not dialed: closed beyond the horizon');
       await missions.save(failMission(mission, 'closed', now));
@@ -130,11 +134,17 @@ export class MissionDispatcher {
     }
   }
 
-  /** When the first try of a just-confirmed mission will be made: `null` now, or when the place opens. */
-  firstTryAt(mission: Mission): Date | null {
+  /**
+   * When the first try of a just-confirmed mission will be made: `null` right away, at the time the
+   * caller chose (ADR 0022), or when the place opens (ADR 0021).
+   */
+  firstTryAt(mission: Mission): { readonly at: Date; readonly reason: 'requested' | 'closed' } | null {
     const { settings, clock } = this.deps;
-    const opening = planFirstCall(mission, clock.now(), settings.retry, keepsHours(mission, settings.rules));
-    return opening instanceof Date ? opening : null;
+    const now = clock.now();
+    if (mission.chosenAt !== undefined && Date.parse(mission.chosenAt) > now.getTime())
+      return { at: new Date(mission.chosenAt), reason: 'requested' };
+    const opening = planFirstCall(mission, now, settings.retry, keepsHours(mission, settings.rules));
+    return opening instanceof Date ? { at: opening, reason: 'closed' } : null;
   }
 
   /**
@@ -191,6 +201,8 @@ export class MissionDispatcher {
   /** "I couldn't reach them yet; I'll try again Monday 9:00 AM": by SMS, and on the live view. */
   private async announceRetry(mission: Mission, at: Date): Promise<void> {
     const { messenger, settings, clock, logger } = this.deps;
+    // A time the caller just chose needs no text: they know.
+    if (mission.failure === 'requested') return;
     if (messenger === undefined || mission.requesterPhone.startsWith('client:')) return;
     if (!decideFollowUp(mission, settings.rules).ok) return;
     const when = whenWords(mission.requesterLanguage, at, mission.requesterPhone, mission.targetPhone);

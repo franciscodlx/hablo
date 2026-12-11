@@ -138,6 +138,19 @@ caller ─▶ Twilio ─▶ Cloudflare edge ─▶ cloudflared (nitro-lab) ─�
 - `Container.startRetrySweep` runs `MissionDispatcher.dialDue` every `RETRY_POLL_SECONDS`: due missions
   from `MissionRepository.dueBefore`, never overlapping, not while draining.
 
+## Pending calls (ADR 0022)
+
+- `CallDesk.answer`/`profile` load `MissionRepository.pendingFor(caller)` when `canManagePending`
+  (verified number or `client:hablo-web-…`). The greeting names the first pending call
+  (`pendingGreeting`), and the intake prompt lists them all.
+- Intake tools `cancel_pending` and `reschedule_pending` check ownership and status.
+  `draft_mission(callAtLocal)` sets `chosenAt`. `domain/chosen-time.ts` turns a local wall clock into
+  an instant (07:00–20:00 there, ≤ 7 days).
+- `MissionDispatcher.dispatch` schedules a future `chosenAt` as `requested` (no SMS), and dials a due
+  one without the business-hours check.
+- Web: `POST /api/text-calls {continueFrom: {conversationId, key}}` → `WebPhone.start` dials again as
+  the client that started that conversation.
+
 ## Latency
 
 `CallSession` reports, per turn, `firstTokenMs` (end of the caller's speech → first token sent to TTS)

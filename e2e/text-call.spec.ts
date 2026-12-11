@@ -94,6 +94,26 @@ test('the clinic is busy: Hablo says when it tries again, then gets through (ADR
   await expect(page.getByRole('definition').filter({ hasText: /^2$/u })).toBeVisible();
 });
 
+test('calling Hablo back about a pending call cancels it (ADR 0022)', async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.goto('/');
+  await page.getByLabel('I speak').selectOption('es-MX');
+  await page.getByRole('button', { name: /Call by typing/u }).click();
+  await expect(yourLine(page)).toContainText('Hola, soy Hablo');
+  await say(page, 'Hola, soy Ana Ruiz. Llama a la clínica Sunrise al +1 415 555 0199 para una cita.');
+  await expect(yourLine(page)).toContainText('¿Hago la llamada?');
+  await say(page, 'Sí, por favor.');
+  await say(page, 'No, eso es todo, gracias.');
+  await expect(page.getByRole('status').filter({ hasText: 'Waiting to try again' })).toBeVisible();
+
+  // The same caller calls Hablo again from this page: Hablo knows what is pending.
+  await page.getByRole('button', { name: 'Call Hablo about this call' }).click();
+  await expect(yourLine(page)).toContainText('Sigue pendiente tu llamada a la clínica Sunrise');
+  await expectAccessible(page);
+  await say(page, 'Cancélala, por favor.');
+  await expect(yourLine(page)).toContainText('Listo, cancelé la llamada a la clínica Sunrise');
+});
+
 test('the keypad sends digits and hanging up ends the line', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: /Call by typing/u }).click();

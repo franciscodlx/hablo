@@ -1,12 +1,15 @@
 import { z } from 'zod';
 
 import { languageName, SUPPORTED_LANGUAGES } from '../../domain/language.js';
+import { chooseTime, chosenTimeZone, localClockText } from '../../domain/chosen-time.js';
 import {
   cancelMission,
+  chooseCallTime,
   confirmMission,
   draftMission,
   type Mission,
   MissionError,
+  isPending,
   reviseMission,
 } from '../../domain/mission.js';
 import { normalizePhone } from '../../domain/phone.js';
@@ -23,6 +26,7 @@ const draftSchema = z.object({
   facts: z.array(z.string()).default([]),
   limits: z.array(z.string()).default([]),
   requesterName: z.string().optional(),
+  callAtLocal: z.string().optional(),
 });
 
 export interface IntakeDependencies {
@@ -32,12 +36,16 @@ export interface IntakeDependencies {
   /** Returning callers (ADR 0019). Absent: Hablo remembers nobody. */
   readonly memory?: CallerMemory;
   /** When the first try will be made: `null` now, or when the place opens (ADR 0021). */
-  readonly dispatcher?: { firstTryAt(mission: Mission): Date | null };
+  readonly dispatcher?: {
+    firstTryAt(mission: Mission): { readonly at: Date; readonly reason: 'requested' | 'closed' } | null;
+  };
 }
 
 export interface IntakeOptions {
   /** The caller ID is vouched for: missions may be remembered, and the caller may be forgotten. */
   readonly verified: boolean;
+  /** The caller may cancel or move their pending calls (ADR 0022): verified numbers, Hablo's web clients. */
+  readonly managesPending?: boolean;
 }
 
 /**
@@ -88,6 +96,11 @@ export function intakeTools(
             type: 'string',
             description: 'The name Hablo gives when it says on whose behalf it calls.',
           },
+          callAtLocal: {
+            type: 'string',
+            description:
+              'Only if the caller wants the call at a certain time: the date and time where the call rings, YYYY-MM-DDTHH:MM (07:00 to 20:00 there).',
+          },
         },
         required: ['targetName', 'targetPhone', 'targetLanguage', 'goal'],
       },
@@ -96,14 +109,15 @@ export function intakeTools(
       const parsed = draftSchema.safeParse(args);
       if (!parsed.success)
         return { content: `Error: ${parsed.error.issues.map((i) => i.message).join('; ')}` };
-      const phone = normalizePhone(parsed.data.targetPhone);
-      const input = {
-        ...parsed.data,
-        targetPhone: phone ?? parsed.data.targetPhone,
-      };
+      const { callAtLocal, ...fields } = parsed.data;
+      const phone = normalizePhone(fields.targetPhone);
+      const input = { ...fields, targetPhone: phone ?? fields.targetPhone };
+      const place = { targetPhone: input.targetPhone, callerPhone: context.callerPhone };
+      const chosen = callAtLocal === undefined ? null : chooseTime(callAtLocal, place, deps.clock.now());
+      if (chosen?.ok === false) return { content: `Error: callAtLocal: ${chosen.problem}` };
       try {
         const existing = await current(context);
-        const mission =
+        const revised =
           existing?.status === 'draft'
             ? reviseMission(existing, input)
             : draftMission({
@@ -115,8 +129,11 @@ export function intakeTools(
                 now: deps.clock.now(),
                 rememberCaller: remember,
               });
+        const { chosenAt: _previous, ...unscheduled } = revised;
+        const mission = chosen === null ? unscheduled : chooseCallTime(unscheduled, chosen.at);
         await deps.missions.save(mission);
         draftedAtTurn = context.callerTurns;
+        const zone = chosenTimeZone(mission.targetPhone, context.callerPhone);
         return {
           content: [
             'Draft saved. Now read it back briefly in the caller’s language, then ask: "Shall I make the call?"',
@@ -124,6 +141,10 @@ export function intakeTools(
             `Goal: ${mission.goal}`,
             mission.facts.length > 0 ? `May share: ${mission.facts.join('; ')}` : 'May share: nothing extra.',
             mission.limits.length > 0 ? `Must not: ${mission.limits.join('; ')}` : '',
+            chosen === null
+              ? 'When: as soon as they hang up.'
+              : `When: ${whenWords(context.language, chosen.at, context.callerPhone, mission.targetPhone)}`,
+            `Local time there now: ${localClockText(deps.clock.now(), zone)}.`,
           ]
             .filter((line) => line !== '')
             .join('\n'),
@@ -154,9 +175,15 @@ export function intakeTools(
       }
       const confirmed = confirmMission(mission, deps.clock.now());
       await deps.missions.save(confirmed);
-      const opens = deps.dispatcher?.firstTryAt(confirmed) ?? null;
-      if (opens !== null) {
-        const when = whenWords(context.language, opens, context.callerPhone, confirmed.targetPhone);
+      const first = deps.dispatcher?.firstTryAt(confirmed) ?? null;
+      if (first?.reason === 'requested') {
+        const when = whenWords(context.language, first.at, context.callerPhone, confirmed.targetPhone);
+        return {
+          content: `Confirmed (mission ${confirmed.id}), for the time the caller chose.\nAt: ${when}\nTell the caller, in their language, that you will call ${confirmed.targetName} then (say when) and call them back at this number with the result. Ask if there is anything else.`,
+        };
+      }
+      if (first !== null) {
+        const when = whenWords(context.language, first.at, context.callerPhone, confirmed.targetPhone);
         return {
           content: `Confirmed (mission ${confirmed.id}), but ${confirmed.targetName} is closed right now.\nOpens: ${when}\nTell the caller, in their language, that you will call them when they open (say when), send a text then, and call them back at this number with the result. Ask if there is anything else.`,
         };
@@ -211,5 +238,71 @@ export function intakeTools(
     },
   };
 
-  return [draft, confirm, cancel, forget, setLanguageTool(), endCallTool()];
+  /** One of this caller's pending calls (ADR 0022), or why it cannot be touched. */
+  const pendingOf = async (missionId: unknown, context: ToolContext): Promise<Mission | string> => {
+    if (options.managesPending !== true)
+      return 'This number could not be verified, so its pending calls cannot be changed from this call. Tell them so.';
+    const mission = typeof missionId === 'string' ? await deps.missions.findById(missionId) : null;
+    if (mission?.requesterPhone !== context.callerPhone || !isPending(mission))
+      return 'Error: that is not one of their pending calls. Use a mission id from the list.';
+    return mission;
+  };
+
+  const cancelPending: Tool = {
+    spec: {
+      name: 'cancel_pending',
+      description: 'Cancel one of the caller’s calls that are waiting for a later try, when they ask to.',
+      inputSchema: {
+        type: 'object',
+        properties: { missionId: { type: 'string', description: 'From the list of pending calls.' } },
+        required: ['missionId'],
+      },
+    },
+    async run(args, context): Promise<ToolOutcome> {
+      const mission = await pendingOf(args['missionId'], context);
+      if (typeof mission === 'string') return { content: mission };
+      await deps.missions.save(cancelMission(mission));
+      return {
+        content: `Cancelled the call to ${mission.targetName}: Hablo will not call them. Tell the caller, then ask if there is anything else.`,
+      };
+    },
+  };
+
+  const reschedulePending: Tool = {
+    spec: {
+      name: 'reschedule_pending',
+      description:
+        'Move one of the caller’s pending calls to the time they ask for ("tomorrow at 7, when they open").',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          missionId: { type: 'string', description: 'From the list of pending calls.' },
+          localTime: {
+            type: 'string',
+            description: 'Date and time where the call rings, YYYY-MM-DDTHH:MM (07:00 to 20:00 there).',
+          },
+        },
+        required: ['missionId', 'localTime'],
+      },
+    },
+    async run(args, context): Promise<ToolOutcome> {
+      const mission = await pendingOf(args['missionId'], context);
+      if (typeof mission === 'string') return { content: mission };
+      const local = typeof args['localTime'] === 'string' ? args['localTime'] : '';
+      const chosen = chooseTime(
+        local,
+        { targetPhone: mission.targetPhone, callerPhone: context.callerPhone },
+        deps.clock.now(),
+      );
+      if (!chosen.ok) return { content: `Error: ${chosen.problem}` };
+      await deps.missions.save(chooseCallTime(mission, chosen.at));
+      const when = whenWords(context.language, chosen.at, context.callerPhone, mission.targetPhone);
+      return {
+        content: `Moved the call to ${mission.targetName}.\nAt: ${when}\nTell the caller, in their language, when Hablo will call (say when), then ask if there is anything else.`,
+      };
+    },
+  };
+
+  const pendingTools = options.managesPending === true ? [cancelPending, reschedulePending] : [];
+  return [draft, confirm, cancel, forget, ...pendingTools, setLanguageTool(), endCallTool()];
 }

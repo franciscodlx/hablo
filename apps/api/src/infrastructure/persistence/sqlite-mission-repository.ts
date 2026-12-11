@@ -92,6 +92,17 @@ export class SqliteMissionRepository implements MissionRepository {
     return Promise.resolve(rows.map(toMission));
   }
 
+  pendingFor(requesterPhone: string): Promise<readonly Mission[]> {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM missions
+         WHERE status = 'scheduled' AND json_extract(payload, '$.requesterPhone') = ?
+         ORDER BY json_extract(payload, '$.nextAttemptAt'), rowid LIMIT 5`,
+      )
+      .all(requesterPhone) as MissionRow[];
+    return Promise.resolve(rows.map(toMission));
+  }
+
   close(): void {
     this.db.close();
   }

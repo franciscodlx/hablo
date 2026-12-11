@@ -8,6 +8,14 @@ const OUTCOME: Readonly<Record<NonNullable<MissionView['outcome']>['status'], st
   needs_caller: '🙋 They need you',
 };
 
+/** Why a call is waiting or failed, in words (ADR 0021, 0022). */
+const REASONS: Readonly<Record<string, string>> = {
+  requested: 'at the time you chose',
+  closed: 'they are closed right now',
+  'no-answer': 'no answer',
+  'hablo-busy': 'Hablo was busy',
+};
+
 /** The mission at a glance: who, what, where it stands, and the result. */
 export function MissionCard(props: {
   readonly mission: MissionView | null;
@@ -79,7 +87,7 @@ export function MissionCard(props: {
       {mission.failure !== null && mission.outcome === null && (
         <p className="failure">
           {mission.status === 'scheduled' ? 'Not yet: ' : 'Why: '}
-          {mission.failure.replaceAll('-', ' ')}
+          {REASONS[mission.failure] ?? mission.failure.replaceAll('-', ' ')}
         </p>
       )}
       {props.sms.map((body) => (

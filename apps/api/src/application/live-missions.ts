@@ -42,4 +42,8 @@ export class LiveMissionRepository implements MissionRepository {
   dueBefore(now: Date): Promise<readonly Mission[]> {
     return this.inner.dueBefore(now);
   }
+
+  pendingFor(requesterPhone: string): Promise<readonly Mission[]> {
+    return this.inner.pendingFor(requesterPhone);
+  }
 }

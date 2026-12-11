@@ -4,7 +4,7 @@ import {
   CONSULT_HEADING,
   SIMULATED_CALLER_HEADING,
 } from '../../application/follow-up-prompts.js';
-import { MEMORY_HEADING } from '../../application/intake-prompt.js';
+import { MEMORY_HEADING, PENDING_HEADING } from '../../application/intake-prompt.js';
 import { MISSION_BRIEF_HEADING } from '../../application/mission-prompt.js';
 import { languageName, type LanguageCode, SUPPORTED_LANGUAGES } from '../../domain/language.js';
 import { type LanguageModel, type LlmEvent, type LlmRequest } from '../../application/ports.js';
@@ -46,6 +46,14 @@ export class RuleLanguageModel implements LanguageModel {
     const say = (en: string, es: string): LlmEvent[] => speak(spanish ? es : en);
 
     if (last?.role === 'tool') {
+      if (
+        last.content.startsWith('Error') &&
+        (last.name === 'cancel_pending' || last.name === 'reschedule_pending')
+      )
+        return say(
+          'Sorry, I could not change that call. Could you tell me another time?',
+          'Perdón, no pude cambiar esa llamada. ¿Me dices otra hora?',
+        );
       if (last.content.startsWith('Error'))
         return say(
           'Sorry, could you give me the full number with the country code?',
@@ -71,6 +79,17 @@ export class RuleLanguageModel implements LanguageModel {
             'Listo. Les llamo ahora y te devuelvo la llamada con el resultado. ¿Algo más?',
           );
         }
+        case 'cancel_pending': {
+          const name = /Cancelled the call to (.+?):/u.exec(last.content)?.[1] ?? 'them';
+          return say(
+            `Done, I cancelled the call to ${name}. Anything else?`,
+            `Listo, cancelé la llamada a ${name}. ¿Algo más?`,
+          );
+        }
+        case 'reschedule_pending': {
+          const at = /^At: (.+)$/mu.exec(last.content)?.[1] ?? '';
+          return say(`Done, I'll call them ${at}. Anything else?`, `Listo, les llamo el ${at}. ¿Algo más?`);
+        }
         case 'end_call':
           return say('Goodbye!', '¡Hasta luego!');
         case 'forget_me':
@@ -95,6 +114,20 @@ export class RuleLanguageModel implements LanguageModel {
     }
     if (word(text, 'forget me|forget my|olv[ií]dame|olvida mis|borra mis')) {
       return [toolCall('forget_me', {})];
+    }
+    // A call still waiting for a later try (ADR 0022): cancel it, or move it to "tomorrow at 7".
+    const pending = pendingCall(request.system);
+    if (pending !== null && !drafted) {
+      if (word(text, 'cancel|cancela|canc[eé]lala|ya no'))
+        return [toolCall('cancel_pending', { missionId: pending.missionId })];
+      const hour = /(?:tomorrow|ma[ñn]ana)\D{0,20}(\d{1,2})/iu.exec(text)?.[1];
+      if (hour !== undefined)
+        return [
+          toolCall('reschedule_pending', {
+            missionId: pending.missionId,
+            localTime: `${pending.tomorrow}T${hour.padStart(2, '0')}:00`,
+          }),
+        ];
     }
     // A returning caller (ADR 0019): "call the clinic again" reuses a remembered contact.
     const known = rememberedContact(request.system, text);
@@ -428,4 +461,16 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
     const timer = setTimeout(done, ms);
     signal.addEventListener('abort', done, { once: true });
   });
+}
+
+/** The first pending call listed in the intake prompt (ADR 0022), and tomorrow's date where it rings. */
+function pendingCall(system: string): { readonly missionId: string; readonly tomorrow: string } | null {
+  const at = system.indexOf(PENDING_HEADING);
+  if (at < 0) return null;
+  const section = system.slice(at);
+  const missionId = /- mission (\S+):/u.exec(section)?.[1];
+  const today = /Local time there now: (\d{4})-(\d{2})-(\d{2})/u.exec(section);
+  if (missionId === undefined || today === null) return null;
+  const next = new Date(Date.UTC(Number(today[1]), Number(today[2]) - 1, Number(today[3]) + 1));
+  return { missionId, tomorrow: next.toISOString().slice(0, 10) };
 }

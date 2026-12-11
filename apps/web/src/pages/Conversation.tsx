@@ -28,7 +28,11 @@ export function Conversation(props: {
   readonly clientId: string | null;
   /** Shown above everything (voice controls, presenter notes). */
   readonly banner?: ReactNode;
+  /** Call Hablo again as the same caller, to change or cancel a call that is waiting (ADR 0022). */
+  readonly onCallAgain?: () => Promise<void>;
 }) {
+  const [callingAgain, setCallingAgain] = useState(false);
+  const [againError, setAgainError] = useState<string | null>(null);
   const { state, connected } = useLive(props.conversationId, props.liveKey);
   const [readAloud, setReadAloud] = useState(false);
   const spokenCount = useRef(0);
@@ -101,6 +105,32 @@ export function Conversation(props: {
           {clientId !== null && lineSid === undefined && (
             <p className="muted">You are not on the line right now. Hablo will call you when it needs you.</p>
           )}
+          {clientId !== null &&
+            lineSid === undefined &&
+            state.mission?.status === 'scheduled' &&
+            props.onCallAgain !== undefined && (
+              <div className="call-again">
+                <button
+                  type="button"
+                  className="button"
+                  disabled={callingAgain}
+                  onClick={() => {
+                    const callAgain = props.onCallAgain;
+                    if (callAgain === undefined) return;
+                    setCallingAgain(true);
+                    setAgainError(null);
+                    callAgain().catch(() => {
+                      setAgainError('Hablo could not take the call. Try again in a minute.');
+                      setCallingAgain(false);
+                    });
+                  }}
+                >
+                  Call Hablo about this call
+                </button>
+                <p className="muted">Change the time, or cancel it.</p>
+                {againError !== null && <p role="alert">{againError}</p>}
+              </div>
+            )}
           {clientId !== null && canSpeak() && (
             <label className="toggle">
               <input

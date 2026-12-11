@@ -157,6 +157,13 @@ export class MemoryMissions implements MissionRepository {
         .sort((a, b) => (a.nextAttemptAt ?? '').localeCompare(b.nextAttemptAt ?? '')),
     );
   }
+  pendingFor(requesterPhone: string): Promise<readonly Mission[]> {
+    return Promise.resolve(
+      [...this.items.values()]
+        .filter((m) => m.status === 'scheduled' && m.requesterPhone === requesterPhone)
+        .sort((a, b) => (a.nextAttemptAt ?? '').localeCompare(b.nextAttemptAt ?? '')),
+    );
+  }
 }
 
 /** Records outbound calls; fails on demand. */

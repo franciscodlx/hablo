@@ -159,7 +159,7 @@ describe('calls that span days (ADR 0021)', () => {
     const { clock, missions, caller, messenger, dispatcher, confirmed, mission } = harness();
     clock.set('2026-12-11T06:00:00Z'); // Thursday 22:00 in San Francisco
     const yes = confirmed(clock.now());
-    expect(dispatcher.firstTryAt(yes)).toEqual(new Date('2026-12-11T17:00:00Z'));
+    expect(dispatcher.firstTryAt(yes)).toEqual({ at: new Date('2026-12-11T17:00:00Z'), reason: 'closed' });
     await missions.save(yes);
     await dispatcher.afterIntake('CAintake');
 

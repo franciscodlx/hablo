@@ -141,6 +141,17 @@ describe('web API (ADR 0014, 0015)', () => {
     const started = await request(server.url).post('/api/text-calls').send({ language: 'en-US' }).expect(201);
     const { clientId, callSid } = started.body as Record<string, string>;
     await request(server.url).get(`/api/live/${callSid}/events?key=guess`).expect(403);
+    // Calling again as the same client needs that conversation's key (ADR 0022).
+    await request(server.url)
+      .post('/api/text-calls')
+      .send({ language: 'en-US', continueFrom: { conversationId: callSid, key: 'guess' } })
+      .expect(403);
+    const liveKey = (started.body as Record<string, string>)['liveKey'] ?? '';
+    const again = await request(server.url)
+      .post('/api/text-calls')
+      .send({ language: 'en-US', continueFrom: { conversationId: callSid, key: liveKey } })
+      .expect(201);
+    expect((again.body as Record<string, string>)['clientId']).toBe(clientId);
     await request(server.url).get('/api/live/latest?presenter=nope').expect(403);
     await request(server.url)
       .post(`/api/text-calls/someone-else/lines/${callSid}/say`)

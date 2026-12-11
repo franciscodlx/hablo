@@ -28,6 +28,8 @@ const PICK_UP: Readonly<Record<LanguageCode, string>> = {
  */
 export class WebPhone implements TextCalls {
   private readonly clients = new Map<string, Client>();
+  /** Conversation (intake CallSid) → the client that started it, to call again as the same caller. */
+  private readonly starters = new Map<string, string>();
 
   constructor(
     private readonly endpoint: SimulatorEndpoint,
@@ -35,18 +37,28 @@ export class WebPhone implements TextCalls {
     private readonly maxClients = 50,
   ) {}
 
-  async start(language: LanguageCode): Promise<{ readonly clientId: string; readonly callSid: string }> {
+  async start(
+    language: LanguageCode,
+    continueFrom?: string,
+  ): Promise<{ readonly clientId: string; readonly callSid: string }> {
     this.forgetIdle();
-    if (this.clients.size >= this.maxClients) throw new Error('too many web clients');
-    const clientId = `hablo-web-${randomBytes(6).toString('hex')}`;
+    const again = continueFrom === undefined ? undefined : this.starters.get(continueFrom);
+    if (continueFrom !== undefined && again === undefined) throw new Error('unknown conversation');
+    if (again === undefined && this.clients.size >= this.maxClients) throw new Error('too many web clients');
+    const clientId = again ?? `hablo-web-${randomBytes(6).toString('hex')}`;
     const client: Client = { language, lines: new Map(), createdAt: Date.now() };
-    this.clients.set(clientId, client);
+    // Lines of the earlier call stay with the client: its callback may still ring.
+    const previous = this.clients.get(clientId);
+    if (previous === undefined) this.clients.set(clientId, client);
+    else this.clients.set(clientId, { ...client, lines: previous.lines });
     const { call } = await SimulatedCall.dial({
       ...this.endpoint,
       from: webClientAddress(clientId),
       params: { lang: language },
     });
-    this.track(client, call);
+    this.track(this.clients.get(clientId) ?? client, call);
+    this.starters.set(call.callSid, clientId);
+    if (this.starters.size > 5000) this.starters.delete(this.starters.keys().next().value ?? '');
     return { clientId, callSid: call.callSid };
   }
 

@@ -91,13 +91,26 @@ export function registerWebApi(app: Express, deps: WebApiDependencies): void {
       tooMany(res);
       return;
     }
-    const parsed = z.object({ language: languageSchema }).safeParse(req.body ?? {});
+    const parsed = z
+      .object({
+        language: languageSchema,
+        /** Call Hablo again as the same web client, about an earlier conversation (ADR 0022). */
+        continueFrom: z
+          .object({ conversationId: z.string().min(1).max(64), key: z.string().min(1).max(200) })
+          .optional(),
+      })
+      .safeParse(req.body ?? {});
     if (!parsed.success) {
       res.status(400).json({ error: 'bad-language' });
       return;
     }
+    const earlier = parsed.data.continueFrom;
+    if (earlier !== undefined && !deps.access.canWatch(earlier.conversationId, earlier.key)) {
+      res.status(403).json({ error: 'forbidden' });
+      return;
+    }
     try {
-      const { clientId, callSid } = await deps.textCalls.start(parsed.data.language);
+      const { clientId, callSid } = await deps.textCalls.start(parsed.data.language, earlier?.conversationId);
       res
         .status(201)
         .json({ clientId, callSid, conversationId: callSid, liveKey: deps.access.keyFor(callSid) });

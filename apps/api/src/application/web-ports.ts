@@ -7,8 +7,15 @@ import { type LanguageCode } from '../domain/language.js';
 
 /** A phone call in text from the browser, through the simulated phone network. */
 export interface TextCalls {
-  /** Dials Hablo as a web client. The intake CallSid is the conversation id. */
-  start(language: LanguageCode): Promise<{ readonly clientId: string; readonly callSid: string }>;
+  /**
+   * Dials Hablo as a web client. The intake CallSid is the conversation id. With `continueFrom` (a
+   * conversation this client started, already authorized by its key), it dials as that same client, so
+   * Hablo sees the same caller and its pending calls (ADR 0022).
+   */
+  start(
+    language: LanguageCode,
+    continueFrom?: string,
+  ): Promise<{ readonly clientId: string; readonly callSid: string }>;
   /** The web client says something on one of its lines (intake, consult, callback). */
   say(clientId: string, callSid: string, text: string): boolean;
   press(clientId: string, callSid: string, digits: string): boolean;

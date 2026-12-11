@@ -270,3 +270,30 @@ export function retrySms(language: LanguageCode, report: MissionReport, when: st
       return `Hablo : je n'ai pas encore pu joindre ${report.targetName} (${why}). Je réessaie ${when} et je vous rappelle avec le résultat.`;
   }
 }
+
+/**
+ * Greeting of a caller with a call still pending (ADR 0022): what is pending and when, and that they can
+ * change or cancel it. A returning caller is still told Hablo remembers them (ADR 0019).
+ */
+export function pendingGreeting(
+  language: LanguageCode,
+  call: {
+    readonly name: string | null;
+    readonly remembers: boolean;
+    readonly targetName: string;
+    readonly when: string;
+  },
+): string {
+  const first = call.name?.trim().split(/\s+/u)[0] ?? null;
+  const { targetName, when, remembers } = call;
+  switch (language) {
+    case 'es-MX':
+      return `${first === null ? 'Hola' : `Hola de nuevo, ${first}`}. Soy Hablo, tu asistente de inteligencia artificial.${remembers ? ' Recuerdo tus llamadas recientes; si prefieres que las olvide, dímelo.' : ''} Sigue pendiente tu llamada a ${targetName}: la intento el ${when}. ¿La cambio o la cancelo, o llamo a alguien más?`;
+    case 'pt-BR':
+      return `${first === null ? 'Olá' : `Olá de novo, ${first}`}. Sou o Hablo, seu assistente de inteligência artificial.${remembers ? ' Lembro das suas ligações recentes; se preferir que eu esqueça, é só dizer.' : ''} Sua ligação para ${targetName} continua pendente: tento de novo ${when}. Quer mudar ou cancelar, ou ligo para outra pessoa?`;
+    case 'fr-FR':
+      return `${first === null ? 'Bonjour' : `Re-bonjour, ${first}`}. C'est Hablo, votre assistant d'intelligence artificielle.${remembers ? ' Je me souviens de vos appels récents ; si vous préférez que je les oublie, dites-le-moi.' : ''} Votre appel à ${targetName} est toujours en attente : je réessaie ${when}. Voulez-vous le modifier ou l'annuler, ou dois-je appeler quelqu'un d'autre ?`;
+    case 'en-US':
+      return `${first === null ? 'Hi' : `Welcome back, ${first}`}. It's Hablo, your AI assistant.${remembers ? " I remember your recent calls; if you'd rather I forget them, just say so." : ''} Your call to ${targetName} is still pending: I'll try again ${when}. Should I change it or cancel it, or call someone else?`;
+  }
+}

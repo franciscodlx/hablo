@@ -209,6 +209,49 @@ describe('a whole mission through the simulated phone network', () => {
     expect(of(lines, 'mission').some((line) => line.text.includes('an AI assistant'))).toBe(true);
   }, 30_000);
 
+  it('a verified caller calls back and moves the pending call to tomorrow (ADR 0022)', async () => {
+    const { local, sms } = await start(undefined, { RETRY_BUSY_SECONDS: '600' });
+    const first = await SimulatedCall.dial({
+      serverUrl: local.url,
+      authToken: local.authToken,
+      from: '+525512345678',
+    });
+    await first.call.say(
+      `Hola, soy Ana Ruiz. Llama a la clínica Sunrise al ${DEMO_CLINIC.busyLine} para una cita.`,
+      'es-MX',
+    );
+    await first.call.say('Sí', 'es-MX');
+    await first.call.say('No, gracias', 'es-MX');
+    await first.call.closed;
+    const deadline = Date.now() + 10_000;
+    while ((await local.container.missions.recent(1))[0]?.status !== 'scheduled') {
+      if (Date.now() > deadline) throw new Error('mission never scheduled');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+
+    const again = await SimulatedCall.dial({
+      serverUrl: local.url,
+      authToken: local.authToken,
+      from: '+525512345678',
+      params: { StirVerstat: 'TN-Validation-Passed-A' },
+    });
+    expect(again.twiml.greeting).toContain('Sigue pendiente tu llamada a la clínica Sunrise');
+    const reply = await again.call.say('Mejor mañana a las 9, por favor.', 'es-MX');
+    expect(reply.text).toMatch(/^Listo, les llamo el /u);
+    await again.call.hangUp();
+
+    const [mission] = await local.container.missions.recent(1);
+    expect(mission).toMatchObject({ status: 'scheduled', failure: 'requested', attempts: 1 });
+    // 9:00 tomorrow where the clinic is (San Francisco).
+    const local9 = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Los_Angeles',
+      hour: 'numeric',
+      hourCycle: 'h23',
+    }).format(new Date(mission!.nextAttemptAt!));
+    expect(local9).toBe('09');
+    expect(sms).toHaveLength(1); // the busy notice; a time the caller chose needs no text
+  });
+
   it('skips the SMS when it is disabled, and still calls back', async () => {
     const { local, sms, lines } = await start(() => 'human', { SMS_ENABLED: 'false' });
     await intake(local);

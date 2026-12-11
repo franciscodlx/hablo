@@ -57,9 +57,11 @@ const post = <T>(path: string, body: unknown = {}): Promise<T> =>
 export const api = {
   config: () => call<ServerConfig>('/api/config'),
 
-  startTextCall: (language: LanguageCode) =>
+  /** `continueFrom`: call Hablo again as the same caller, about an earlier conversation (ADR 0022). */
+  startTextCall: (language: LanguageCode, continueFrom?: { conversationId: string; key: string }) =>
     post<{ clientId: string; callSid: string; conversationId: string; liveKey: string }>('/api/text-calls', {
       language,
+      ...(continueFrom === undefined ? {} : { continueFrom }),
     }),
   say: (clientId: string, callSid: string, text: string) =>
     post<{ ok: true }>(`/api/text-calls/${clientId}/lines/${callSid}/say`, { text }),
