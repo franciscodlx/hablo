@@ -18,8 +18,9 @@ confirmed _mission_, then makes the outbound call in the target's language and r
 - Web app in `apps/web` (React 19 + Vite, port 7311 in dev; the API serves `apps/web/dist`). E2E: `pnpm e2e`
   (Playwright + axe, port 7319, simulated network + rule brain). Live view over SSE (ADR 0014, 0015).
 - Production (ADR 0016): one hardened image (`Dockerfile`, `deploy/`), `pnpm container:smoke` before any
-  deploy, `pnpm deploy:homelab` only when the owner asks (nitro-lab, `hablo.franciscodlx.dev` via Cloudflare
-  Tunnel). Boot refuses unsafe production settings in `main/config.ts`: do not relax them. Deploys drain.
+  deploy, `pnpm deploy:homelab` only when the owner asks (nitro-lab). Public entrance owned by this repo
+  (ADR 0018): own Cloudflare Tunnel + DNS in `deploy/infra` (OpenTofu). Never run `infra:apply`/`tofu apply`,
+  never read `*.tfstate`/`*.tfvars` or print `tofu output tunnel_token`: the owner applies. Boot refuses unsafe production settings in `main/config.ts`: do not relax them. Deploys drain.
 - Toll fraud (ADR 0017): every dial path checks `isHighRiskDestination`; `live` only for
   `LIVE_TRUSTED_CALLERS`; global daily caps. `pnpm twilio:setup` changes the Twilio account only with `--apply`.
 - Port 7310 (API), 7318 (container smoke). Secrets only in `.env` (gitignored): never print their values.

@@ -10,3 +10,10 @@ coverage/
 playwright-report/
 test-results/
 .DS_Store
+# OpenTofu (deploy/infra): state and variables hold secrets
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+*.tfplan

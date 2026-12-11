@@ -28,7 +28,9 @@
     "smoke": "pnpm --filter @hablo/api smoke",
     "container:smoke": "deploy/container-smoke.sh",
     "deploy:homelab": "deploy/deploy.sh",
-    "twilio:setup": "pnpm --filter @hablo/api twilio:setup"
+    "twilio:setup": "pnpm --filter @hablo/api twilio:setup",
+    "infra:plan": "deploy/infra.sh plan",
+    "infra:apply": "deploy/infra.sh apply"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",

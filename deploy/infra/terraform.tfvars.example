@@ -1,0 +1,4 @@
+# Copy to terraform.tfvars (gitignored). The API token goes in CLOUDFLARE_API_TOKEN, not here.
+account_id = "REPLACE_WITH_YOUR_ACCOUNT_ID"
+# domain    = "franciscodlx.dev"
+# subdomain = "hablo"

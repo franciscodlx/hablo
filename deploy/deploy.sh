@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Deploys Hablo to the homelab: copies the sources, builds the image there and restarts (ADR 0016).
-#   deploy/deploy.sh [ssh-target] [--sync-env]
+#   deploy/deploy.sh [ssh-target] [--sync-env] [--tunnel]
 #     ssh-target  default franciscodlx@nitro-lab (Tailscale on: it is MagicDNS)
+#     --tunnel    hands the tunnel token from deploy/infra (`pnpm infra:apply` first) to the server
+#                 (~/hablo/tunnel.env, mode 600) without printing it. Once there, every deploy starts
+#                 the tunnel connector with the app (ADR 0018).
 #     --sync-env  copies YOUR local .env to the server (~/hablo/.env, mode 600), e.g. once Twilio and
 #                 Muse are set up. Its content is never printed. What is fixed for this deployment
 #                 (NODE_ENV, PUBLIC_BASE_URL, ports, paths, signatures) comes from compose.yaml.
@@ -11,9 +14,11 @@
 set -euo pipefail
 TARGET="franciscodlx@nitro-lab"
 SYNC_ENV=false
+TUNNEL=false
 for arg in "$@"; do
   case "$arg" in
     --sync-env) SYNC_ENV=true ;;
+    --tunnel) TUNNEL=true ;;
     *) TARGET="$arg" ;;
   esac
 done
@@ -33,6 +38,14 @@ if $SYNC_ENV; then
   ssh "$TARGET" 'umask 077; cat > ~/hablo/.env' < .env
 fi
 
+if $TUNNEL; then
+  echo "→ handing the tunnel token to the server (mode 600)"
+  token=$(tofu -chdir=deploy/infra output -raw tunnel_token) ||
+    { echo "No tunnel yet: run 'pnpm infra:apply' first"; exit 1; }
+  printf 'TUNNEL_TOKEN=%s\n' "$token" | ssh "$TARGET" 'umask 077; cat > ~/hablo/tunnel.env'
+  unset token
+fi
+
 echo "→ building and starting"
 ssh "$TARGET" bash -s <<'REMOTE'
 set -euo pipefail
@@ -46,14 +59,16 @@ if [ ! -f .env ]; then
   } > .env
   echo "  showcase .env created. Presenter key: ssh to the server and 'grep PRESENTER_KEY ~/hablo/.env'"
 fi
-docker compose -f src/deploy/compose.yaml up -d --build
+profiles=()
+[ -f tunnel.env ] && profiles=(--profile tunnel)
+docker compose -f src/deploy/compose.yaml "${profiles[@]}" up -d --build
 for _ in $(seq 1 40); do
   if curl -sf http://127.0.0.1:7310/healthz >/dev/null; then
     echo "  up: $(curl -s http://127.0.0.1:7310/healthz)"; exit 0
   fi
   sleep 2
 done
-echo "  no answer; last logs:"; docker compose -f src/deploy/compose.yaml logs --tail 50 app; exit 1
+echo "  no answer; last logs:"; docker compose -f src/deploy/compose.yaml "${profiles[@]}" logs --tail 50; exit 1
 REMOTE
 
 echo "→ public: $(curl -s -o /dev/null -w '%{http_code}' https://hablo.franciscodlx.dev/healthz) at https://hablo.franciscodlx.dev/healthz"

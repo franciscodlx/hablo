@@ -11,14 +11,27 @@ pnpm container:smoke   # build, refuse unsafe settings, run hardened, whole text
 
 ## 2. Publish it
 
+Hablo owns its public entrance (ADR 0018): a Cloudflare Tunnel, its route and its DNS record, declared in
+`deploy/infra`. Once:
+
+```bash
+cp deploy/infra/terraform.tfvars.example deploy/infra/terraform.tfvars   # your Cloudflare account ID
+export CLOUDFLARE_API_TOKEN=…    # a token with Account › Cloudflare Tunnel › Edit and Zone › DNS › Edit
+pnpm infra:plan                  # what it will create: tunnel "hablo", its route, CNAME hablo
+pnpm infra:apply
+pnpm deploy:homelab --tunnel     # hands the tunnel token to the server and starts the connector
+```
+
+Every later deploy:
+
 ```bash
 pnpm deploy:homelab              # copies the sources, builds on the server, waits for /healthz
 SMOKE_URL=https://hablo.franciscodlx.dev pnpm smoke   # read-only checks of the public origin
 ```
 
 The first deploy writes a **showcase** `.env` on the server: `OUTBOUND_MODE=simulated` (web text calls,
-no telephony costs) with a random `LIVE_SECRET` and `PRESENTER_KEY`. The tunnel maps
-`hablo.franciscodlx.dev` → `http://localhost:7310`.
+no telephony costs) with a random `LIVE_SECRET` and `PRESENTER_KEY`. The `tunnel` service delivers
+`hablo.franciscodlx.dev` → `http://app:7310`.
 
 ## 3. Connect Twilio
 

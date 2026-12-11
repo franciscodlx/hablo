@@ -15,7 +15,7 @@ up to three legs.
 - **One image** (`Dockerfile`): the API, the relay socket and the built web app. Multi-stage build; the
   final stage has no compilers and runs as `node`. Compose (`deploy/compose.yaml`) runs it read-only,
   without capabilities, with `no-new-privileges`, pids and memory limits, a SQLite volume, and the port
-  bound to `127.0.0.1` only. `cloudflared` publishes `hablo.franciscodlx.dev` → `http://localhost:7310`.
+  bound to `127.0.0.1` only. Hablo's own Cloudflare Tunnel publishes `hablo.franciscodlx.dev` (ADR 0018).
 - **Production profiles** decided by `OUTBOUND_MODE`, checked at boot (`main/config.ts`):
   - `simulated`, the public showcase: web text calls run the real webhooks, sockets and sessions against
     the simulated phone network. No telephony costs; the rule brain is allowed.

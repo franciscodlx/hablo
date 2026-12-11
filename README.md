@@ -165,7 +165,8 @@ From the web:
 
 ```bash
 pnpm container:smoke             # the image as deployed: refuses unsafe settings, hardened, a whole mission, drain
-pnpm deploy:homelab [--sync-env] # build on the homelab, wait for the health check (Cloudflare Tunnel in front)
+pnpm infra:apply                 # Hablo's own Cloudflare Tunnel + DNS record (OpenTofu, deploy/infra)
+pnpm deploy:homelab [--sync-env] [--tunnel]  # build on the homelab, start app + tunnel connector, health check
 pnpm smoke                       # checks a running server (SMOKE_URL); --mission runs a text-call mission
 pnpm twilio:setup [--apply]      # numbers + TwiML App → the deployment; reports dialing permissions
 ```
@@ -210,7 +211,7 @@ apps/api/
   src/shared/          Twilio request signatures
   src/main/            config + composition root
   scripts/             pnpm call, pnpm demo, pnpm smoke, pnpm twilio:setup
-deploy/                compose (hardened), deploy to the homelab, container smoke test
+deploy/                compose (hardened app + tunnel connector), deploy, container smoke test, infra/ (OpenTofu)
 ```
 
 ## Quality
@@ -233,7 +234,7 @@ deploy/                compose (hardened), deploy to the homelab, container smok
 2. ✅ **The outbound call**: mission brief, AI disclosure, outcome reporting, dial policy, demo receptionist, simulated phone network.
 3. ✅ **Real-world calls**: phone menus (DTMF), hold, live consult with the caller on a second line, result callback + SMS.
 4. ✅ **Web**: call by typing, call from the browser (Voice JS SDK), "call me", live view of every line, presenter view, Playwright + axe.
-5. ✅ **Production**: hardened image, homelab deployment behind Cloudflare Tunnel, safe profiles, drain, toll-fraud guards, Twilio setup script, CI. (Real number: pending the account upgrade.)
+5. ✅ **Production**: hardened image, homelab deployment behind its own Cloudflare Tunnel (OpenTofu), safe profiles, drain, toll-fraud guards, Twilio setup script, CI. (Real number: pending the account upgrade.)
 6. **Memory & insight**: remember returning callers, summaries, evals for latency and interruptions.
 7. **Submission**: demo video, architecture diagram, Devpost write-up.
 
