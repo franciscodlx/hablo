@@ -19,7 +19,7 @@ powered by **Meta Muse**.
 people with speech or hearing difficulties, and anyone who dreads phone calls. Phone calls are still how
 most of the world gets things done, so they shouldn't be a barrier.
 
-> Status: **feature-complete (10 of 10)**: intake, outbound call, phone menus, live consult, result callback
+> Status: **feature-complete (11 of 11)**: intake, outbound call, phone menus, live consult, result callback
 > and SMS, a web app to try it (by typing, from the browser, or "call me") with a live view of every line,
 > a hardened production image with toll-fraud guards, memory for returning callers, evals, and calls
 > that span days (retries at business hours) that you can move or cancel by voice or by text. See
@@ -194,6 +194,7 @@ pnpm infra:apply                 # Hablo's own Cloudflare Tunnel + DNS record (O
 pnpm deploy:homelab [--sync-env] [--tunnel]  # build on the homelab, start app + tunnel connector, health check
 pnpm smoke                       # checks a running server (SMOKE_URL); --mission runs a text-call mission
 pnpm twilio:setup [--apply]      # numbers (voice + texts) + TwiML App → the deployment; dialing permissions
+pnpm preflight [--muse]          # read-only: is everything ready to record? (docs/REHEARSAL.md)
 pnpm eval [--model=muse]         # evals: outcomes, disclosure, languages, barge-in, latency (Muse costs tokens)
 pnpm screenshots                 # regenerates docs/screenshots/ (README and Devpost gallery)
 ```
@@ -241,20 +242,21 @@ apps/api/
   src/presentation/    webhooks, TwiML, ConversationRelay socket, web API (text calls, voice tokens, call me, SSE)
   src/shared/          Twilio request signatures
   src/main/            config + composition root
-  scripts/             pnpm call, pnpm demo, pnpm smoke, pnpm twilio:setup, pnpm eval
+  scripts/             pnpm call, pnpm demo, pnpm smoke, pnpm twilio:setup, pnpm eval, pnpm preflight
   evals/               eval cases (reports/ is generated)
 deploy/                compose (hardened app + tunnel connector), deploy, container smoke test, infra/ (OpenTofu)
 ```
 
 ## Quality
 
-- 237 API tests (Vitest): domain, call session (barge-in, preemption, tool loops, quiet turns, keys, notes,
+- 242 API tests (Vitest): domain, call session (barge-in, preemption, tool loops, quiet turns, keys, notes,
   failures, time limit, lazy opening), tools, dispatcher and dial policy, consult broker, adapters (Muse,
   Twilio REST + SMS, SQLite), and full missions over HTTP + WebSocket through the simulated phone network:
   phone menu, live consult, unreachable caller, answering machines, busy, no-answer, SMS and callback;
   retries at business hours (time zones, weekends, horizon, late statuses, the clinic's busy line);
   pending calls (cancel, move, chosen times across DST, only the owner, verified callers only); text
-  replies (keywords, Muse-read times, Twilio keywords, rate limit, signed webhook);
+  replies (keywords, Muse-read times, Twilio keywords, rate limit, signed webhook); preflight (read-only,
+  secrets never leave for non-Twilio hosts) and the production `.env` guard;
   the web API with the live view over SSE; production config, toll-fraud guards and drain; caller
   memory (sealed storage, verified callers only, forget me). ~97 % line coverage.
 - Evals (`pnpm eval`, ADR 0020): scripted calls through the real server, scored on outcome, AI
@@ -283,6 +285,9 @@ deploy/                compose (hardened app + tunnel connector), deploy, contai
    (phone or "Call Hablo about this call" on the web), or choose the time when you ask.
 10. ✅ **Text replies**: answer the retry SMS with CANCELAR or a new time ("mañana 7"); signed inbound
     webhook, Muse reads the reply, TwiML answer, Twilio keywords left alone, `pnpm call` `/sms`.
+11. ✅ **Rehearsal**: `pnpm preflight` (read-only checks of the deployment, server settings, Twilio account
+    and Muse), `deploy --sync-env` refuses an `.env` production would not boot with, and
+    [docs/REHEARSAL.md](docs/REHEARSAL.md) (dry run and troubleshooting).
 
 ## License
 

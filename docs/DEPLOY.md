@@ -27,6 +27,7 @@ Every later deploy:
 ```bash
 pnpm deploy:homelab              # copies the sources, builds on the server, waits for /healthz
 SMOKE_URL=https://hablo.franciscodlx.dev pnpm smoke   # read-only checks of the public origin
+pnpm preflight [--mode=demo] [--muse]                 # deployment + server settings + Twilio account (ADR 0024)
 ```
 
 The first deploy writes a **showcase** `.env` on the server: `OUTBOUND_MODE=simulated` (web text calls,
@@ -39,7 +40,9 @@ no telephony costs) with a random `LIVE_SECRET` and `PRESENTER_KEY`. The `tunnel
    `demo` mode, buy a second one: the demo clinic.
 2. Put the credentials in your local `.env` (never in git): `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`,
    `TWILIO_PHONE_NUMBER`, `DEMO_RECEPTIONIST_NUMBER`, `MUSE_API_KEY`, and `OUTBOUND_MODE=demo`. Keep
-   `LIVE_SECRET` and `PRESENTER_KEY` (32+ and 16+ characters).
+   `LIVE_SECRET` and `PRESENTER_KEY` (32+ and 16+ characters): `deploy --sync-env` refuses an `.env`
+   the production container would not boot with (ADR 0024), and copying one without them used to take
+   the site down.
 3. Point the account at the deployment:
 
    ```bash

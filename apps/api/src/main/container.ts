@@ -256,6 +256,20 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
         insights: async () => ({
           missions: summarizeMissions(await missions.recent(1000)),
           calls: latency.summary(),
+          server: {
+            outboundMode: config.OUTBOUND_MODE,
+            llm: overrides.model === undefined ? config.llm : 'rules',
+            model: config.llm === 'muse' ? config.MUSE_MODEL : null,
+            sms: config.SMS_ENABLED,
+            memory: config.MEMORY_ENABLED,
+            businessHours: config.OUTBOUND_BUSINESS_HOURS,
+            retry: {
+              maxAttempts: config.retry.maxAttempts,
+              afterSeconds: config.retry.afterSeconds,
+              busySeconds: config.retry.busySeconds,
+            },
+            maxConcurrentCalls: config.MAX_CONCURRENT_CALLS,
+          },
         }),
         ...(webPhone === undefined ? {} : { textCalls: webPhone }),
         ...(voiceTokens === undefined ? {} : { voiceTokens }),

@@ -8,6 +8,8 @@
 #     --sync-env  copies YOUR local .env to the server (~/hablo/.env, mode 600), e.g. once Twilio and
 #                 Muse are set up. Its content is never printed. What is fixed for this deployment
 #                 (NODE_ENV, PUBLIC_BASE_URL, ports, paths, signatures) comes from compose.yaml.
+#                 It is checked first with those on top (scripts/check-env.ts): an .env the production
+#                 container would refuse is never copied.
 # The first time, with no .env on the server, it writes a showcase one: simulated phone network (web
 # text calls, no telephony costs) with a random LIVE_SECRET and PRESENTER_KEY.
 # A running container drains first: new callers hear "busy" and calls in progress get 50 seconds.
@@ -34,6 +36,8 @@ COPYFILE_DISABLE=1 tar czf - --exclude=node_modules --exclude=dist --exclude='.d
 
 if $SYNC_ENV; then
   [ -f .env ] || { echo "No local .env"; exit 1; }
+  # A .env the container refuses would take the site down (ADR 0024): check it first, as compose reads it.
+  pnpm --silent --filter @hablo/api exec tsx --env-file=../../.env scripts/check-env.ts
   echo "→ copying the local .env to the server (mode 600)"
   ssh "$TARGET" 'umask 077; cat > ~/hablo/.env' < .env
 fi

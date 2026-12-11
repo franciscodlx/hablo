@@ -84,7 +84,7 @@ callers whose number the carrier verifies, says so out loud, and forgets you whe
   `confirm_mission`, `press_keys`, `wait_silently`, `ask_caller`, `report_outcome`, `forget_me`…).
   Tokens go straight to text-to-speech; reasoning effort stays minimal for a fast first word.
 - **Node 22 + TypeScript**, hexagonal architecture with ESLint-enforced layer boundaries, SQLite,
-  React 19 for the web app (WCAG 2.2 AA, checked with axe), 23 architecture decision records.
+  React 19 for the web app (WCAG 2.2 AA, checked with axe), 24 architecture decision records.
 - **Retries that survive restarts**: a scheduled try is a mission state in SQLite, swept by the server
   on a timer; every try passes the same dial policy and daily limits again.
 - A **simulated phone network** plays Twilio's part (signed webhooks, the relay protocol, menus, hold,
@@ -118,7 +118,7 @@ callers whose number the carrier verifies, says so out loud, and forgets you whe
 - Safety by construction: an explicit fresh "yes" enforced in code, the AI disclosure fixed in code,
   signed webhooks and relay handshakes, sealed caller memory (HMAC-keyed, AES-GCM) that only verified
   callers can use or erase.
-- 237 API tests, Playwright + axe end to end on desktop and mobile (including a busy clinic that
+- 242 API tests, Playwright + axe end to end on desktop and mobile (including a busy clinic that
   Hablo tries again until it answers).
 
 ### What we learned

@@ -25,6 +25,7 @@
     "web": "pnpm --filter @hablo/web dev",
     "e2e": "playwright test",
     "e2e:ui": "playwright test --ui",
+    "preflight": "pnpm --filter @hablo/api preflight",
     "smoke": "pnpm --filter @hablo/api smoke",
     "container:smoke": "deploy/container-smoke.sh",
     "deploy:homelab": "deploy/deploy.sh",

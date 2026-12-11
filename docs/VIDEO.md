@@ -14,7 +14,8 @@ over; the call audio stays audible underneath, with the live view on screen as s
 3. **The caller's phone** on speaker next to the laptop, screen recorded too (QuickTime/OBS, phone
    mirrored). For the memory scene the number must be verified: a US mobile with STIR/SHAKEN, or start
    both calls with **Call me** from the web page (Hablo dialed it, so it is verified).
-4. Rehearse once with `pnpm smoke` green. Close notifications. Record in one take per scene.
+4. `pnpm preflight` all ✓, then the timed dry run of [REHEARSAL.md](REHEARSAL.md) (settings for the day,
+   what to do when something breaks). Close notifications. Record in one take per scene.
 
 ## Script
 

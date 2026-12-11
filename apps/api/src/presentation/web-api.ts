@@ -26,12 +26,33 @@ export interface WebApiDependencies {
   /** Hablo's public number, shown on the page. */
   readonly phoneNumber?: string;
   /** Aggregates for the presenter (ADR 0020): counts and latencies, nothing personal. */
-  readonly insights?: () => Promise<{ readonly missions: MissionInsights; readonly calls: LatencySummary }>;
+  readonly insights?: () => Promise<{
+    readonly missions: MissionInsights;
+    readonly calls: LatencySummary;
+    /** How this server runs (ADR 0024): for the presenter's preflight before recording. No secrets. */
+    readonly server?: ServerInfo;
+  }>;
   /** Browser identity → its latest conversation, filled by the voice webhook. */
   readonly voiceConversations: VoiceConversations;
   /** Calls one IP may start (text calls, voice tokens) per 10 minutes. Default 5. */
   readonly callsPerIp?: number;
   readonly now?: () => number;
+}
+
+/** How a server runs, for `pnpm preflight` (ADR 0024). Settings only: never a secret or a number. */
+export interface ServerInfo {
+  readonly outboundMode: 'off' | 'simulated' | 'demo' | 'live';
+  readonly llm: 'muse' | 'rules';
+  readonly model: string | null;
+  readonly sms: boolean;
+  readonly memory: boolean;
+  readonly businessHours: boolean;
+  readonly retry: {
+    readonly maxAttempts: number;
+    readonly afterSeconds: number;
+    readonly busySeconds: number;
+  };
+  readonly maxConcurrentCalls: number;
 }
 
 /** Remembers which conversation each browser identity started (Voice JS SDK calls). */

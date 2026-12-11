@@ -35,6 +35,9 @@ confirmed _mission_, then makes the outbound call in the target's language and r
   07:00–20:00, ≤ 7 days); web "Call Hablo about this call" = `POST /api/text-calls {continueFrom}`.
 - Text replies (ADR 0023): `POST /twilio/sms` → `SmsReplies` (cancel words, Muse reads times, Twilio
   keywords never answered, only the sender's pending call). Local: `textHablo()` / `pnpm call` `/sms …`.
+- Preflight (ADR 0024): `pnpm preflight [--mode=demo] [--muse]` read-only checks (env, deployment, server
+  settings via presenter key, Twilio account, Muse with `--muse` = tokens: only when the owner asks).
+  `deploy --sync-env` runs `scripts/check-env.ts` first. Runbook: `docs/REHEARSAL.md`.
 - Submission (English): `docs/SUBMISSION.md` (Devpost text, placeholders `{{PHONE_NUMBER}}`, `{{CALL_ME_CODE}}`,
   `{{VIDEO_URL}}`), `docs/VIDEO.md` (script), `docs/architecture.svg/.png`, `pnpm screenshots` → `docs/screenshots/`.
 - Port 7310 (API), 7318 (container smoke). Secrets only in `.env` (gitignored): never print their values.
