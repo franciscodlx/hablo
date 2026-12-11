@@ -51,3 +51,21 @@ const PHRASES: Readonly<Record<LanguageCode, Phrases>> = {
 export function phrasesFor(language: LanguageCode): Phrases {
   return PHRASES[language];
 }
+
+/**
+ * First words of every outbound call, spoken before anything the model says: the AI disclosure is
+ * guaranteed by code, not left to the prompt (ADR 0009). The model continues the same reply with the goal.
+ */
+export function outboundOpening(language: LanguageCode, onBehalfOf: string | undefined): string {
+  const name = onBehalfOf?.trim();
+  switch (language) {
+    case 'en-US':
+      return `Hello, this is Hablo, an AI assistant calling on behalf of ${name ?? 'a client'}.`;
+    case 'es-MX':
+      return `Hola, le habla Hablo, un asistente de inteligencia artificial, en nombre de ${name ?? 'un cliente'}.`;
+    case 'pt-BR':
+      return `Olá, aqui é o Hablo, um assistente de inteligência artificial, ligando em nome de ${name ?? 'um cliente'}.`;
+    case 'fr-FR':
+      return `Bonjour, ici Hablo, un assistant d'intelligence artificielle, j'appelle de la part de ${name ?? 'un client'}.`;
+  }
+}

@@ -8,8 +8,13 @@ export interface CallInfo {
   readonly callSid: string;
   readonly callerPhone: string;
   readonly language: LanguageCode;
-  /** Already spoken by ConversationRelay (`welcomeGreeting`); kept so the model knows it was said. */
+  /**
+   * The first words of the call, guaranteed by code. `relay`: ConversationRelay already spoke it
+   * (`welcomeGreeting`). `session`: spoken at the start of the first reply, once the other person has
+   * talked: outbound calls wait for the callee's "hello" (ADR 0009).
+   */
   readonly greeting: string;
+  readonly greetingBy?: 'relay' | 'session';
 }
 
 export interface TurnSample {
@@ -61,10 +66,12 @@ export class CallSession {
   private queue: Promise<void> = Promise.resolve();
   private latestSpeech = 0;
   private ended = false;
+  private pendingOpening: string | null = null;
 
   constructor(private readonly options: CallSessionOptions) {
     this.language = options.call.language;
-    this.transcript.addAssistant(options.call.greeting);
+    if (options.call.greetingBy === 'session') this.pendingOpening = options.call.greeting;
+    else this.transcript.addAssistant(options.call.greeting);
   }
 
   get messages(): readonly Message[] {
@@ -186,6 +193,12 @@ export class CallSession {
     };
 
     try {
+      if (this.pendingOpening !== null) {
+        const opening = this.pendingOpening;
+        this.pendingOpening = null;
+        say(`${opening} `);
+        this.transcript.addAssistant(opening);
+      }
       for (; rounds < maxRounds; rounds += 1) {
         const calls = await this.modelRound(signal, say);
         if (signal.aborted) return;

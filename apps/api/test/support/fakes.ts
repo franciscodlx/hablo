@@ -9,6 +9,9 @@ import {
   type LlmEvent,
   type LlmRequest,
   type MissionRepository,
+  type OutboundCaller,
+  type PlaceCallRequest,
+  type SessionPurpose,
   type TicketStore,
 } from '../../src/application/ports.js';
 
@@ -128,14 +131,40 @@ export class MemoryMissions implements MissionRepository {
   recent(limit: number): Promise<readonly Mission[]> {
     return Promise.resolve([...this.items.values()].reverse().slice(0, limit));
   }
+  dialsSince(requesterPhone: string, since: Date): Promise<number> {
+    return Promise.resolve(
+      [...this.items.values()]
+        .filter(
+          (m) =>
+            m.requesterPhone === requesterPhone &&
+            m.lastDialedAt !== null &&
+            m.lastDialedAt >= since.toISOString(),
+        )
+        .reduce((sum, m) => sum + m.attempts, 0),
+    );
+  }
 }
 
+/** Records outbound calls; fails on demand. */
+export class FakeCaller implements OutboundCaller {
+  readonly calls: PlaceCallRequest[] = [];
+  failWith: Error | null = null;
+  placeCall(request: PlaceCallRequest): Promise<{ readonly callSid: string }> {
+    this.calls.push(request);
+    if (this.failWith !== null) return Promise.reject(this.failWith);
+    return Promise.resolve({ callSid: `CAout${this.calls.length}` });
+  }
+}
+
+/** Predictable tickets: `ticket-<callSid>`; remembers the purpose of each. */
 export class AcceptAllTickets implements TicketStore {
-  issue(callSid: string): string {
+  private readonly purposes = new Map<string, SessionPurpose>();
+  issue(callSid: string, purpose: SessionPurpose): string {
+    this.purposes.set(callSid, purpose);
     return `ticket-${callSid}`;
   }
-  redeem(ticket: string, callSid: string): boolean {
-    return ticket === `ticket-${callSid}`;
+  redeem(ticket: string, callSid: string): SessionPurpose | null {
+    return ticket === `ticket-${callSid}` ? (this.purposes.get(callSid) ?? { kind: 'intake' }) : null;
   }
 }
 

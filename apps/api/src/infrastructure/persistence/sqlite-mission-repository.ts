@@ -69,6 +69,16 @@ export class SqliteMissionRepository implements MissionRepository {
     return Promise.resolve(rows.map(toMission));
   }
 
+  dialsSince(requesterPhone: string, since: Date): Promise<number> {
+    const row = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(json_extract(payload, '$.attempts')), 0) AS dials FROM missions
+         WHERE json_extract(payload, '$.requesterPhone') = ? AND json_extract(payload, '$.lastDialedAt') >= ?`,
+      )
+      .get(requesterPhone, since.toISOString()) as { dials: number };
+    return Promise.resolve(row.dials);
+  }
+
   close(): void {
     this.db.close();
   }

@@ -21,6 +21,26 @@ const schema = z.object({
   TTS_PROVIDER: optional,
   TTS_VOICE: optional,
 
+  OUTBOUND_MODE: z.enum(['off', 'simulated', 'demo', 'live']).default('simulated'),
+  DEMO_RECEPTIONIST_NUMBER: optional,
+  OUTBOUND_ALLOWED_PREFIXES: z
+    .string()
+    .default('+1,+52')
+    .transform((value) =>
+      value
+        .split(',')
+        .map((prefix) => prefix.trim())
+        .filter((prefix) => prefix !== ''),
+    ),
+  OUTBOUND_DAILY_LIMIT: z.coerce.number().int().min(0).max(100).default(5),
+  OUTBOUND_RING_SECONDS: z.coerce.number().int().min(5).max(60).default(25),
+  OUTBOUND_MACHINE_DETECTION: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((value) => value === 'true'),
+  /** Where the simulated phone network reaches this server (default: loopback on PORT). */
+  SIMULATED_NETWORK_URL: optional,
+
   MAX_CONCURRENT_CALLS: z.coerce.number().int().min(1).max(100).default(5),
   MAX_CALL_SECONDS: z.coerce.number().int().min(30).max(3600).default(600),
 
@@ -61,7 +81,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     problems.push(
       'TWILIO_SIGNATURE=enforce needs TWILIO_AUTH_TOKEN (or set TWILIO_SIGNATURE=off for local development)',
     );
+  if (config.OUTBOUND_MODE === 'demo' || config.OUTBOUND_MODE === 'live') {
+    for (const name of ['TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_PHONE_NUMBER'] as const)
+      if (config[name] === undefined) problems.push(`OUTBOUND_MODE=${config.OUTBOUND_MODE} needs ${name}`);
+  }
+  if (config.OUTBOUND_MODE === 'demo' && config.DEMO_RECEPTIONIST_NUMBER === undefined)
+    problems.push('OUTBOUND_MODE=demo needs DEMO_RECEPTIONIST_NUMBER (a second Twilio number)');
   if (config.NODE_ENV === 'production') {
+    if (config.OUTBOUND_MODE === 'simulated')
+      problems.push('production cannot use OUTBOUND_MODE=simulated (use demo, live or off)');
     if (config.TWILIO_SIGNATURE !== 'enforce') problems.push('production requires TWILIO_SIGNATURE=enforce');
     if (llm !== 'muse') problems.push('production requires Muse (MUSE_API_KEY)');
     if (!config.PUBLIC_BASE_URL.startsWith('https://'))

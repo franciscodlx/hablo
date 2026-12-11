@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { isSupportedLanguage, languageName, SUPPORTED_LANGUAGES } from '../../domain/language.js';
+import { languageName, SUPPORTED_LANGUAGES } from '../../domain/language.js';
 import {
   cancelMission,
   confirmMission,
@@ -11,11 +11,8 @@ import {
 } from '../../domain/mission.js';
 import { normalizePhone } from '../../domain/phone.js';
 import { type Clock, type IdGenerator, type MissionRepository } from '../ports.js';
+import { endCallTool, languageSchema, setLanguageTool } from './common-tools.js';
 import { type Tool, type ToolContext, type ToolOutcome } from './tool.js';
-
-const languageSchema = z.string().refine(isSupportedLanguage, {
-  error: `language must be one of ${SUPPORTED_LANGUAGES.join(', ')}`,
-});
 
 const draftSchema = z.object({
   targetName: z.string(),
@@ -24,10 +21,8 @@ const draftSchema = z.object({
   goal: z.string(),
   facts: z.array(z.string()).default([]),
   limits: z.array(z.string()).default([]),
+  requesterName: z.string().optional(),
 });
-
-const endCallSchema = z.object({ reason: z.string().default('completed') });
-const setLanguageSchema = z.object({ language: languageSchema });
 
 export interface IntakeDependencies {
   readonly missions: MissionRepository;
@@ -73,6 +68,10 @@ export function intakeTools(deps: IntakeDependencies): readonly Tool[] {
             type: 'array',
             items: { type: 'string' },
             description: 'What Hablo must not agree to or disclose without the caller, in English.',
+          },
+          requesterName: {
+            type: 'string',
+            description: 'The name Hablo gives when it says on whose behalf it calls.',
           },
         },
         required: ['targetName', 'targetPhone', 'targetLanguage', 'goal'],
@@ -160,48 +159,5 @@ export function intakeTools(deps: IntakeDependencies): readonly Tool[] {
     },
   };
 
-  const setLanguage: Tool = {
-    spec: {
-      name: 'set_language',
-      description:
-        'Switch the language you speak and listen in, when the caller speaks or asks for another language.',
-      inputSchema: {
-        type: 'object',
-        properties: { language: { type: 'string', enum: [...SUPPORTED_LANGUAGES] } },
-        required: ['language'],
-      },
-    },
-    run(args): Promise<ToolOutcome> {
-      const parsed = setLanguageSchema.safeParse(args);
-      if (!parsed.success)
-        return Promise.resolve({ content: `Error: ${parsed.error.issues[0]?.message ?? 'invalid'}` });
-      const language = parsed.data.language;
-      return Promise.resolve({
-        content: `Now speaking ${languageName(language)}. Continue in ${languageName(language)}.`,
-        effects: { switchLanguage: language },
-      });
-    },
-  };
-
-  const endCall: Tool = {
-    spec: {
-      name: 'end_call',
-      description:
-        'Hang up after your current reply. Use it once you said goodbye, or if the caller asks to hang up.',
-      inputSchema: {
-        type: 'object',
-        properties: { reason: { type: 'string', description: 'Why the call ends, e.g. completed.' } },
-      },
-    },
-    run(args): Promise<ToolOutcome> {
-      const parsed = endCallSchema.safeParse(args);
-      const reason = parsed.success ? parsed.data.reason : 'completed';
-      return Promise.resolve({
-        content: 'The call will end after your reply. Say a short goodbye.',
-        effects: { endCall: reason },
-      });
-    },
-  };
-
-  return [draft, confirm, cancel, setLanguage, endCall];
+  return [draft, confirm, cancel, setLanguageTool(), endCallTool()];
 }

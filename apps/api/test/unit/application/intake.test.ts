@@ -1,19 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { CallDesk } from '../../../src/application/call-desk.js';
 import { intakePrompt } from '../../../src/application/intake-prompt.js';
-import { silentLogger } from '../../../src/application/ports.js';
 import { intakeTools } from '../../../src/application/tools/intake-tools.js';
 import { type Tool, type ToolContext } from '../../../src/application/tools/tool.js';
-import { phrasesFor } from '../../../src/domain/phrases.js';
-import {
-  AcceptAllTickets,
-  FixedClock,
-  MemoryMissions,
-  RecordingChannel,
-  ScriptedModel,
-  SequentialIds,
-} from '../../support/fakes.js';
+import { FixedClock, MemoryMissions, SequentialIds } from '../../support/fakes.js';
 
 function tools() {
   const missions = new MemoryMissions();
@@ -117,59 +107,5 @@ describe('intakePrompt', () => {
     expect(prompt).toContain('No markdown');
     expect(prompt).toContain('emergency');
     expect(prompt).toContain('2026-12-10 18:05');
-  });
-});
-
-describe('CallDesk', () => {
-  function desk(maxConcurrentCalls = 1) {
-    return new CallDesk({
-      model: new ScriptedModel([]),
-      missions: new MemoryMissions(),
-      tickets: new AcceptAllTickets(),
-      ids: new SequentialIds(),
-      clock: new FixedClock(),
-      logger: silentLogger,
-      maxConcurrentCalls,
-    });
-  }
-
-  it('answers with a ticket and a greeting in the caller probable language', () => {
-    expect(desk().answer({ callSid: 'CA1', from: '+525512345678' })).toEqual({
-      kind: 'connect',
-      ticket: 'ticket-CA1',
-      language: 'es-MX',
-      greeting: phrasesFor('es-MX').greeting,
-    });
-  });
-
-  it('opens a session only with the ticket issued for that call', () => {
-    const front = desk();
-    expect(front.open({ callSid: 'CA1', from: '+1', ticket: undefined }, new RecordingChannel())).toEqual({
-      ok: false,
-      reason: 'invalid-ticket',
-    });
-    expect(front.open({ callSid: 'CA1', from: '+1', ticket: 'ticket-CA2' }, new RecordingChannel()).ok).toBe(
-      false,
-    );
-    expect(front.open({ callSid: 'CA1', from: '+1', ticket: 'ticket-CA1' }, new RecordingChannel()).ok).toBe(
-      true,
-    );
-    expect(front.activeCalls).toBe(1);
-  });
-
-  it('turns calls away politely at capacity, and frees the slot on release', () => {
-    const front = desk(1);
-    front.open({ callSid: 'CA1', from: '+1', ticket: 'ticket-CA1' }, new RecordingChannel());
-    expect(front.answer({ callSid: 'CA2', from: '+14155550134' })).toEqual({
-      kind: 'busy',
-      language: 'en-US',
-      message: phrasesFor('en-US').busy,
-    });
-    expect(front.open({ callSid: 'CA2', from: '+1', ticket: 'ticket-CA2' }, new RecordingChannel())).toEqual({
-      ok: false,
-      reason: 'busy',
-    });
-    front.release('CA1');
-    expect(front.answer({ callSid: 'CA2', from: '+1' }).kind).toBe('connect');
   });
 });

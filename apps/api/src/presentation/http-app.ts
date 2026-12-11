@@ -5,12 +5,13 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import helmet from 'helmet';
 import { WebSocketServer } from 'ws';
 
-import { type CallDesk } from '../application/call-desk.js';
+import { type AnswerPlan, type CallDesk } from '../application/call-desk.js';
+import { type MissionDispatcher } from '../application/mission-dispatcher.js';
 import { type Logger } from '../application/ports.js';
 import { type LatencySummary } from '../domain/latency.js';
 import { maskPhone } from '../domain/phone.js';
 import { handleRelayConnection, type RelayConnectionSettings } from './relay/relay-connection.js';
-import { isValidTwilioSignature } from './twilio/signature.js';
+import { isValidTwilioSignature } from '../shared/twilio-signature.js';
 import { answerTwiml, hangupTwiml, type RelayTwimlSettings } from './twilio/twiml.js';
 
 export interface HttpSettings {
@@ -24,6 +25,7 @@ export interface HttpSettings {
 
 export interface HttpDependencies {
   readonly desk: CallDesk;
+  readonly dispatcher: MissionDispatcher;
   readonly latency: () => LatencySummary;
   readonly logger: Logger;
   readonly settings: HttpSettings;
@@ -32,6 +34,9 @@ export interface HttpDependencies {
 export const RELAY_PATH = '/relay';
 export const VOICE_PATH = '/twilio/voice';
 export const VOICE_ENDED_PATH = '/twilio/voice/ended';
+export const OUTBOUND_PATH = '/twilio/outbound';
+export const OUTBOUND_STATUS_PATH = '/twilio/outbound/status';
+export const RECEPTIONIST_PATH = '/twilio/receptionist';
 
 export function relayUrl(publicBaseUrl: string): string {
   return `${publicBaseUrl.replace(/^http/u, 'ws')}${RELAY_PATH}`;
@@ -73,6 +78,16 @@ export function createHttpApp(deps: HttpDependencies): Express {
     res.json({ activeCalls: desk.activeCalls, latency: deps.latency() });
   });
 
+  const twiml = (plan: AnswerPlan): string =>
+    answerTwiml(plan, {
+      relayUrl: relayUrl(settings.publicBaseUrl),
+      actionUrl: `${settings.publicBaseUrl}${VOICE_ENDED_PATH}`,
+      transcriptionLanguage: settings.relay.transcriptionLanguage,
+      ttsProvider: settings.relay.ttsProvider,
+      voice: settings.relay.voice,
+    });
+
+  /** Someone calls Hablo. */
   app.post(VOICE_PATH, twilioOnly, (req, res) => {
     const params = formParams(req.body);
     const callSid = params['CallSid'] ?? '';
@@ -82,19 +97,44 @@ export function createHttpApp(deps: HttpDependencies): Express {
       return;
     }
     const plan = desk.answer({ callSid, from });
+    logger.info({ callSid, from: maskPhone(from), plan: plan.kind }, 'incoming call');
+    res.type('text/xml').send(twiml(plan));
+  });
+
+  /** The target of a mission answered Hablo's outbound call (ADR 0009). */
+  app.post(OUTBOUND_PATH, twilioOnly, async (req, res) => {
+    const params = formParams(req.body);
+    const missionId = typeof req.query['mission'] === 'string' ? req.query['mission'] : '';
+    const callSid = params['CallSid'] ?? '';
+    if (callSid === '' || missionId === '') {
+      res.status(400).type('text/plain').send('CallSid and mission are required');
+      return;
+    }
+    const plan = await desk.answerMission({ callSid, missionId, answeredBy: params['AnsweredBy'] });
     logger.info(
-      { callSid, from: maskPhone(from), plan: plan.kind, language: plan.language },
-      'incoming call',
+      { callSid, missionId, plan: plan.kind, answeredBy: params['AnsweredBy'] },
+      'outbound call answered',
     );
-    res.type('text/xml').send(
-      answerTwiml(plan, {
-        relayUrl: relayUrl(settings.publicBaseUrl),
-        actionUrl: `${settings.publicBaseUrl}${VOICE_ENDED_PATH}`,
-        transcriptionLanguage: settings.relay.transcriptionLanguage,
-        ttsProvider: settings.relay.ttsProvider,
-        voice: settings.relay.voice,
-      }),
-    );
+    res.type('text/xml').send(twiml(plan));
+  });
+
+  /** Final status of an outbound call: busy, no-answer, failed, completed… */
+  app.post(OUTBOUND_STATUS_PATH, twilioOnly, async (req, res) => {
+    const params = formParams(req.body);
+    const missionId = typeof req.query['mission'] === 'string' ? req.query['mission'] : '';
+    if (missionId !== '') await deps.dispatcher.onCallStatus(missionId, params['CallStatus'] ?? '');
+    res.status(204).end();
+  });
+
+  /** The demo receptionist's own number (ADR 0010). */
+  app.post(RECEPTIONIST_PATH, twilioOnly, (req, res) => {
+    const params = formParams(req.body);
+    const callSid = params['CallSid'] ?? '';
+    if (callSid === '') {
+      res.status(400).type('text/plain').send('CallSid is required');
+      return;
+    }
+    res.type('text/xml').send(twiml(desk.answerReceptionist({ callSid, from: params['From'] ?? '' })));
   });
 
   app.post(VOICE_ENDED_PATH, twilioOnly, (req, res) => {

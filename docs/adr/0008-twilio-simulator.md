@@ -17,6 +17,12 @@ TwiML (relay URL, greeting, ticket), opens the relay socket with a signed handsh
 It powers `pnpm call` (talk by typing), `pnpm demo` (a scripted Spanish call) and the integration tests,
 all through the real server (same container, same routes).
 
+Since iteration 2 it also plays the **phone network for outbound calls** (`SimulatedPhoneNetwork`, the
+`OutboundCaller` of `OUTBOUND_MODE=simulated`): it answers Hablo's call through the signed answer webhook
+and relay socket, runs the callee (the demo receptionist, ADR 0010) in-process, relays words between them,
+simulates `busy`, `no-answer` and answering machines, and posts the final status callback. Like Twilio, it
+closes the relay session when Hablo sends `end`.
+
 ## Consequences
 
 - Real phone calls are reserved for voice quality and latency checks (iteration 5).

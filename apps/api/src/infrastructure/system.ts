@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 
-import { type Clock, type IdGenerator, type TicketStore } from '../application/ports.js';
+import { type Clock, type IdGenerator, type SessionPurpose, type TicketStore } from '../application/ports.js';
 
 export const systemClock: Clock = {
   now: () => new Date(),
@@ -13,6 +13,7 @@ export const randomIds: IdGenerator = {
 
 interface Ticket {
   readonly callSid: string;
+  readonly purpose: SessionPurpose;
   readonly expiresAt: number;
 }
 
@@ -28,18 +29,18 @@ export class MemoryTicketStore implements TicketStore {
     private readonly now: () => number = Date.now,
   ) {}
 
-  issue(callSid: string): string {
+  issue(callSid: string, purpose: SessionPurpose): string {
     this.sweep();
     const ticket = randomBytes(24).toString('base64url');
-    this.tickets.set(ticket, { callSid, expiresAt: this.now() + this.ttlMs });
+    this.tickets.set(ticket, { callSid, purpose, expiresAt: this.now() + this.ttlMs });
     return ticket;
   }
 
-  redeem(ticket: string, callSid: string): boolean {
+  redeem(ticket: string, callSid: string): SessionPurpose | null {
     const entry = this.tickets.get(ticket);
-    if (entry === undefined) return false;
+    if (entry === undefined) return null;
     this.tickets.delete(ticket);
-    return entry.expiresAt > this.now() && sameText(entry.callSid, callSid);
+    return entry.expiresAt > this.now() && sameText(entry.callSid, callSid) ? entry.purpose : null;
   }
 
   private sweep(): void {

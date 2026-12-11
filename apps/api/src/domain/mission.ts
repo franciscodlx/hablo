@@ -2,10 +2,26 @@ import { type LanguageCode } from './language.js';
 import { isE164 } from './phone.js';
 
 /**
- * A mission: the phone call Hablo will make on the caller's behalf. It is drafted during the intake call,
- * read back to the caller, and only becomes `confirmed` after an explicit "yes" (ADR 0005).
+ * A mission: the phone call Hablo makes on the caller's behalf. It is drafted during the intake call,
+ * read back to the caller, and only becomes `confirmed` after an explicit "yes" (ADR 0005). Then Hablo
+ * dials the target (`calling`) and the call ends `completed` with an outcome, or `failed` (ADR 0009).
+ *
+ *   draft ──confirm──▶ confirmed ──dial──▶ calling ──outcome──▶ completed
+ *     │                    │                  └──no answer/busy/voicemail──▶ failed
+ *     └──────cancel────────┴──▶ cancelled
  */
-export type MissionStatus = 'draft' | 'confirmed' | 'cancelled';
+export type MissionStatus = 'draft' | 'confirmed' | 'calling' | 'completed' | 'failed' | 'cancelled';
+
+/** How the outbound call went, reported by the agent that made it. */
+export type OutcomeStatus = 'achieved' | 'partial' | 'not_achieved' | 'needs_caller';
+
+export interface MissionOutcome {
+  readonly status: OutcomeStatus;
+  /** One or two sentences, in English, for the caller ("Booked Tuesday 9 AM with Dr. Lee"). */
+  readonly summary: string;
+  /** Concrete facts obtained: dates, prices, confirmation numbers, what they asked for. */
+  readonly details: readonly string[];
+}
 
 export interface MissionDraft {
   /** Who Hablo will call, as the caller named them ("Dr. Lee's clinic", "my landlord Mark"). */
@@ -19,6 +35,8 @@ export interface MissionDraft {
   readonly facts: readonly string[];
   /** Things Hablo must never agree to or disclose without calling the caller back. */
   readonly limits: readonly string[];
+  /** The name Hablo gives when it says on whose behalf it calls. */
+  readonly requesterName?: string;
 }
 
 export interface Mission extends MissionDraft {
@@ -30,6 +48,14 @@ export interface Mission extends MissionDraft {
   readonly status: MissionStatus;
   readonly createdAt: string;
   readonly confirmedAt: string | null;
+  /** Outbound call attempts so far, and the current one. */
+  readonly attempts: number;
+  readonly outboundCallSid: string | null;
+  readonly lastDialedAt: string | null;
+  readonly outcome: MissionOutcome | null;
+  /** Why the call could not be made or completed (`no-answer`, `busy`, `voicemail`, `blocked: …`). */
+  readonly failure: string | null;
+  readonly finishedAt: string | null;
 }
 
 export class MissionError extends Error {
@@ -49,7 +75,11 @@ export function validateDraft(draft: MissionDraft): readonly string[] {
   if (!isE164(draft.targetPhone))
     problems.push('targetPhone must be a full international number with country code, like +15551234567');
   if (draft.goal.trim().length < 5) problems.push('goal is required: ask what the call should achieve');
-  if ([draft.targetName, draft.goal, ...draft.facts, ...draft.limits].some((text) => text.length > MAX_TEXT))
+  if (
+    [draft.targetName, draft.goal, draft.requesterName ?? '', ...draft.facts, ...draft.limits].some(
+      (text) => text.length > MAX_TEXT,
+    )
+  )
     problems.push(`each text must be at most ${MAX_TEXT} characters`);
   if (draft.facts.length > MAX_ITEMS || draft.limits.length > MAX_ITEMS)
     problems.push(`at most ${MAX_ITEMS} facts and ${MAX_ITEMS} limits`);
@@ -77,6 +107,12 @@ export function draftMission(input: {
     status: 'draft',
     createdAt: input.now.toISOString(),
     confirmedAt: null,
+    attempts: 0,
+    outboundCallSid: null,
+    lastDialedAt: null,
+    outcome: null,
+    failure: null,
+    finishedAt: null,
   };
 }
 
@@ -96,5 +132,55 @@ export function confirmMission(mission: Mission, now: Date): Mission {
 
 export function cancelMission(mission: Mission): Mission {
   if (mission.status === 'cancelled') return mission;
+  if (mission.status !== 'draft' && mission.status !== 'confirmed')
+    throw new MissionError([`a ${mission.status} mission cannot be cancelled`]);
   return { ...mission, status: 'cancelled' };
+}
+
+/** Hablo starts dialing the target. */
+export function startCalling(mission: Mission, now: Date): Mission {
+  if (mission.status !== 'confirmed')
+    throw new MissionError([`a ${mission.status} mission cannot be dialed`]);
+  return {
+    ...mission,
+    status: 'calling',
+    attempts: mission.attempts + 1,
+    outboundCallSid: null,
+    lastDialedAt: now.toISOString(),
+  };
+}
+
+/** The carrier accepted the outbound call. */
+export function attachOutboundCall(mission: Mission, callSid: string): Mission {
+  if (mission.status !== 'calling') throw new MissionError([`a ${mission.status} mission has no call`]);
+  return { ...mission, outboundCallSid: callSid };
+}
+
+const MAX_DETAILS = 10;
+
+/** The agent reports how the call went. It may refine its report until the call ends. */
+export function recordOutcome(mission: Mission, outcome: MissionOutcome, now: Date): Mission {
+  if (mission.status !== 'calling' && mission.status !== 'completed')
+    throw new MissionError([`a ${mission.status} mission cannot record an outcome`]);
+  const summary = outcome.summary.trim();
+  if (summary === '') throw new MissionError(['summary is required']);
+  return {
+    ...mission,
+    status: 'completed',
+    outcome: {
+      status: outcome.status,
+      summary: summary.slice(0, MAX_TEXT),
+      details: outcome.details.slice(0, MAX_DETAILS).map((detail) => detail.slice(0, MAX_TEXT)),
+    },
+    failure: null,
+    finishedAt: now.toISOString(),
+  };
+}
+
+/** The call could not be made or ended without an outcome. A completed mission keeps its outcome. */
+export function failMission(mission: Mission, reason: string, now: Date): Mission {
+  if (mission.status === 'completed' || mission.status === 'failed') return mission;
+  if (mission.status !== 'calling' && mission.status !== 'confirmed')
+    throw new MissionError([`a ${mission.status} mission cannot fail`]);
+  return { ...mission, status: 'failed', failure: reason, finishedAt: now.toISOString() };
 }

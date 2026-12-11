@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { parseInbound } from '../../../src/presentation/relay/relay-messages.js';
-import { isValidTwilioSignature, twilioSignature } from '../../../src/presentation/twilio/signature.js';
+import { isValidTwilioSignature, twilioSignature } from '../../../src/shared/twilio-signature.js';
 import { answerTwiml, escapeXml, hangupTwiml } from '../../../src/presentation/twilio/twiml.js';
 
 describe('Twilio signatures', () => {

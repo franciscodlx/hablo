@@ -5,7 +5,12 @@ import { type CallSession } from '../../application/call-session.js';
 import { type CallChannel, type Logger } from '../../application/ports.js';
 import { type LanguageCode } from '../../domain/language.js';
 import { maskPhone } from '../../domain/phone.js';
-import { type OutboundMessage, parseInbound } from './relay-messages.js';
+import {
+  type InboundMessage,
+  type OutboundMessage,
+  parseInbound,
+  type SetupMessage,
+} from './relay-messages.js';
 
 export interface RelayConnectionSettings {
   readonly maxCallSeconds: number;
@@ -73,41 +78,13 @@ export function handleRelayConnection(
     });
   };
 
-  socket.on('message', (data: Buffer | ArrayBuffer | Buffer[]) => {
-    const raw = Array.isArray(data)
-      ? Buffer.concat(data).toString('utf8')
-      : Buffer.from(data as ArrayBuffer).toString('utf8');
-    const parsed = parseInbound(raw);
-    if (!parsed.ok) {
-      logger.warn({ callSid, reason: parsed.reason }, 'relay message ignored');
-      return;
-    }
-    const message = parsed.message;
+  /** Caller events that arrive while the session is being opened are replayed once it is ready. */
+  let opening = false;
+  let closed = false;
+  const pending: InboundMessage[] = [];
 
-    if (session === null) {
-      if (message.type !== 'setup') return;
-      clearTimeout(setupTimer);
-      const opened = desk.open(
-        { callSid: message.callSid, from: message.from, ticket: message.customParameters['ticket'] },
-        new WebSocketCallChannel(socket, settings.transcriptionLanguage),
-      );
-      if (!opened.ok) {
-        socket.close(POLICY_VIOLATION, opened.reason);
-        return;
-      }
-      session = opened.session;
-      callSid = message.callSid;
-      const opening = session;
-      callTimer = setTimeout(() => {
-        run('expire', opening.expire());
-      }, settings.maxCallSeconds * 1000);
-      logger.info(
-        { callSid, from: maskPhone(message.from), language: session.currentLanguage },
-        'call started',
-      );
-      return;
-    }
-
+  const dispatch = (message: InboundMessage): void => {
+    if (session === null) return;
     switch (message.type) {
       case 'prompt':
         if (message.last) run('prompt', session.onCallerSpeech(message.voicePrompt, message.lang));
@@ -125,21 +102,76 @@ export function handleRelayConnection(
       case 'info':
         return;
     }
+  };
+
+  const release = (sid: string, active: CallSession): void => {
+    run(
+      'close',
+      active.close().then(async () => {
+        await desk.release(sid);
+      }),
+    );
+    logger.info({ callSid: sid }, 'call ended');
+  };
+
+  const open = async (setup: SetupMessage): Promise<void> => {
+    const opened = await desk.open(
+      { callSid: setup.callSid, from: setup.from, ticket: setup.customParameters['ticket'] },
+      new WebSocketCallChannel(socket, settings.transcriptionLanguage),
+    );
+    opening = false;
+    if (!opened.ok) {
+      socket.close(POLICY_VIOLATION, opened.reason);
+      return;
+    }
+    session = opened.session;
+    callSid = setup.callSid;
+    if (closed) {
+      release(setup.callSid, opened.session);
+      return;
+    }
+    const active = opened.session;
+    callTimer = setTimeout(() => {
+      run('expire', active.expire());
+    }, settings.maxCallSeconds * 1000);
+    logger.info(
+      {
+        callSid,
+        from: maskPhone(setup.from),
+        purpose: opened.purpose.kind,
+        language: active.currentLanguage,
+      },
+      'call started',
+    );
+    for (const message of pending.splice(0)) dispatch(message);
+  };
+
+  socket.on('message', (data: Buffer | ArrayBuffer | Buffer[]) => {
+    const raw = Array.isArray(data)
+      ? Buffer.concat(data).toString('utf8')
+      : Buffer.from(data as ArrayBuffer).toString('utf8');
+    const parsed = parseInbound(raw);
+    if (!parsed.ok) {
+      logger.warn({ callSid, reason: parsed.reason }, 'relay message ignored');
+      return;
+    }
+    const message = parsed.message;
+    if (session !== null) {
+      dispatch(message);
+    } else if (opening) {
+      pending.push(message);
+    } else if (message.type === 'setup') {
+      clearTimeout(setupTimer);
+      opening = true;
+      run('open', open(message));
+    }
   });
 
   socket.on('close', () => {
+    closed = true;
     clearTimeout(setupTimer);
     clearTimeout(callTimer);
-    if (session !== null && callSid !== null) {
-      const sid = callSid;
-      run(
-        'close',
-        session.close().finally(() => {
-          desk.release(sid);
-        }),
-      );
-      logger.info({ callSid }, 'call ended');
-    }
+    if (session !== null && callSid !== null) release(callSid, session);
   });
 
   socket.on('error', (error) => {

@@ -1,11 +1,15 @@
 import { type Message } from '../../domain/conversation.js';
+import { MISSION_BRIEF_HEADING } from '../../application/mission-prompt.js';
 import { type LanguageModel, type LlmEvent, type LlmRequest } from '../../application/ports.js';
+import { RECEPTIONIST_HEADING } from '../../application/receptionist.js';
 
 /**
- * Offline stand-in for Muse (ADR 0003): a few rules that run the intake flow end to end, so the demo,
- * the call simulator and the integration tests work without an API key or network.
- * It is deliberately simple: one utterance with a name and a number becomes a draft, "yes" confirms it,
- * "no / that's all" ends the call. English and Spanish only.
+ * Offline stand-in for Muse (ADR 0003): a few rules per persona that run the whole flow end to end, so
+ * the demo, the simulators and the integration tests work without an API key or network.
+ * Deliberately simple:
+ * - intake: one utterance with a name and a number becomes a draft, "yes" confirms, "no" ends the call;
+ * - mission: states the goal, accepts the first slot offered, reports the booking, says goodbye;
+ * - receptionist: offers two slots, books the one asked for, says goodbye.
  */
 export class RuleLanguageModel implements LanguageModel {
   constructor(private readonly tokenDelayMs = 0) {}
@@ -19,6 +23,12 @@ export class RuleLanguageModel implements LanguageModel {
   }
 
   private decide(request: LlmRequest): LlmEvent[] {
+    if (request.system.includes(MISSION_BRIEF_HEADING)) return missionRules(request);
+    if (request.system.includes(RECEPTIONIST_HEADING)) return receptionistRules(request);
+    return this.intake(request);
+  }
+
+  private intake(request: LlmRequest): LlmEvent[] {
     const messages = request.messages;
     const last = messages.at(-1);
     const spanish = request.system.includes('speaking Spanish');
@@ -62,6 +72,9 @@ export class RuleLanguageModel implements LanguageModel {
     }
     const phone = /\+[\d\s().-]{8,}\d/u.exec(text)?.[0];
     if (phone !== undefined) {
+      const requester = /(?:my name is|me llamo|a nombre de|soy)\s+(\p{Lu}\p{L}+(?:\s\p{Lu}\p{L}+)?)/u.exec(
+        text,
+      )?.[1];
       const name =
         /(?:call|llam\p{L}* a|marc\p{L}* a)\s+(.+?)(?:\s+(?:at|al|en el)\s|,)/iu.exec(text)?.[1] ??
         'the business';
@@ -70,9 +83,12 @@ export class RuleLanguageModel implements LanguageModel {
           targetName: name,
           targetPhone: phone,
           targetLanguage: word(text, 'hablan español|speaks? spanish|in spanish') ? 'es-MX' : 'en-US',
-          goal: text,
+          goal: word(text, 'cita|appointment|chequeo|check-?up')
+            ? 'Book a check-up appointment next week'
+            : text,
           facts: [],
           limits: [],
+          ...(requester === undefined ? {} : { requesterName: requester }),
         }),
       ];
     }
@@ -81,6 +97,72 @@ export class RuleLanguageModel implements LanguageModel {
       '¿A quién llamo y cuál es su número con lada internacional?',
     );
   }
+}
+
+const SLOT = /((?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day at \d{1,2}:\d{2} [AP]M)/iu;
+
+function lastWords(request: LlmRequest): { readonly role: string; readonly text: string } {
+  const last = request.messages.at(-1);
+  if (last === undefined) return { role: 'none', text: '' };
+  if (last.role === 'tool') return { role: 'tool', text: last.name };
+  return { role: last.role, text: last.text };
+}
+
+/** Hablo calling the target on the caller's behalf. */
+function missionRules(request: LlmRequest): LlmEvent[] {
+  const last = lastWords(request);
+  if (last.role === 'tool') {
+    return last.text === 'report_outcome'
+      ? [
+          ...speak('Perfect, thank you so much for your help. Goodbye!'),
+          toolCall('end_call', { reason: 'completed' }),
+        ]
+      : [];
+  }
+  const name = /on behalf of (.+?)\. You already/u.exec(request.system)?.[1] ?? 'my client';
+  const goal = /^Goal: (.+)$/mu.exec(request.system)?.[1]?.trim() ?? 'ask a quick question';
+  const heard = last.role === 'user' ? last.text : '';
+  if (/confirmation|all set|booked/iu.test(heard)) {
+    const slot = SLOT.exec(heard)?.[1];
+    const code = /SF-\d{4}/u.exec(heard)?.[0];
+    return [
+      toolCall('report_outcome', {
+        status: 'achieved',
+        summary: `Booked ${slot ?? 'the appointment'}${code === undefined ? '' : `, confirmation ${code}`}.`,
+        details: [heard],
+      }),
+    ];
+  }
+  const slot = SLOT.exec(heard)?.[1];
+  if (slot !== undefined) return speak(`${slot} works well. Please book it under ${name}.`);
+  const goalStated = request.messages.some(
+    (message) => message.role === 'assistant' && message.text.startsWith("I'm calling to"),
+  );
+  if (!goalStated)
+    return speak(`I'm calling to ${goal.charAt(0).toLowerCase()}${goal.slice(1).replace(/\.$/u, '')}.`);
+  return speak('Could you tell me what is possible?');
+}
+
+/** The demo receptionist of the fictional clinic. */
+function receptionistRules(request: LlmRequest): LlmEvent[] {
+  const last = lastWords(request);
+  if (last.role === 'tool') return [];
+  const heard = last.text;
+  if (word(heard, 'goodbye|bye|adi[oó]s')) {
+    return [
+      ...speak("You're welcome. Have a great day, goodbye!"),
+      toolCall('end_call', { reason: 'completed' }),
+    ];
+  }
+  const slot = SLOT.exec(heard)?.[1];
+  if (slot !== undefined && /book|works|reserve/iu.test(heard)) {
+    const patient = /under (\p{Lu}\p{L}+(?: \p{Lu}\p{L}+)?)/u.exec(heard)?.[1] ?? 'your patient';
+    return speak(`You're all set: ${slot} for ${patient}. Your confirmation code is SF-4821. Anything else?`);
+  }
+  if (/appointment|check-?up|book|cita/iu.test(heard)) {
+    return speak('Sure. I have Tuesday at 9:00 AM or Thursday at 10:30 AM. Which works better?');
+  }
+  return speak('Of course. How can I help you today?');
 }
 
 /** Whole-word match that also works with accented letters (`\b` does not). */

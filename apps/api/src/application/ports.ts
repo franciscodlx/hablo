@@ -45,15 +45,42 @@ export interface MissionRepository {
   findById(id: string): Promise<Mission | null>;
   findByCallSid(callSid: string): Promise<Mission | null>;
   recent(limit: number): Promise<readonly Mission[]>;
+  /** Outbound dials made for missions of this caller since `since` (daily limit, ADR 0009). */
+  dialsSince(requesterPhone: string, since: Date): Promise<number>;
 }
+
+/** What a relay session is for: the intake call, an outbound mission call, or the demo receptionist. */
+export type SessionPurpose =
+  | { readonly kind: 'intake' }
+  | { readonly kind: 'mission'; readonly missionId: string }
+  | { readonly kind: 'receptionist' };
 
 /**
  * Single-use tickets that bind a WebSocket session to the signed webhook that created it (ADR 0006):
- * a relay connection is only accepted with the ticket issued for that same call.
+ * a relay connection is only accepted with the ticket issued for that same call, and the ticket says
+ * which kind of session to open.
  */
 export interface TicketStore {
-  issue(callSid: string): string;
-  redeem(ticket: string, callSid: string): boolean;
+  issue(callSid: string, purpose: SessionPurpose): string;
+  redeem(ticket: string, callSid: string): SessionPurpose | null;
+}
+
+export interface PlaceCallRequest {
+  readonly to: string;
+  readonly from: string;
+  /** Voice webhook Twilio requests when the callee answers. */
+  readonly answerUrl: string;
+  /** Receives the final call status (completed, busy, no-answer, failed, canceled). */
+  readonly statusCallbackUrl: string;
+  readonly timeoutSeconds: number;
+  readonly timeLimitSeconds: number;
+  /** Ask Twilio to tell humans from answering machines (`AnsweredBy`). */
+  readonly machineDetection: boolean;
+}
+
+/** Places outbound phone calls (Twilio REST in production, a simulated network locally). */
+export interface OutboundCaller {
+  placeCall(request: PlaceCallRequest): Promise<{ readonly callSid: string }>;
 }
 
 export interface Clock {

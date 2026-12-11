@@ -1,9 +1,8 @@
 import { createServer, type Server } from 'node:http';
 import { type AddressInfo } from 'node:net';
 
-import { type LanguageModel } from '../../src/application/ports.js';
 import { type Config, loadConfig } from '../../src/main/config.js';
-import { buildContainer, type Container } from '../../src/main/container.js';
+import { buildContainer, type Container, type ContainerOverrides } from '../../src/main/container.js';
 import { attachRelay, createHttpApp } from '../../src/presentation/http-app.js';
 
 export interface LocalServer {
@@ -19,11 +18,7 @@ export interface LocalServer {
  * for the demo and the integration tests. Requests must be signed, exactly like in production.
  */
 export async function startLocalServer(
-  options: {
-    readonly env?: NodeJS.ProcessEnv;
-    readonly model?: LanguageModel;
-    readonly wait?: (ms: number) => Promise<void>;
-  } = {},
+  options: { readonly env?: NodeJS.ProcessEnv } & ContainerOverrides = {},
 ): Promise<LocalServer> {
   const authToken = 'local-auth-token';
   const server: Server = createServer();
@@ -37,13 +32,12 @@ export async function startLocalServer(
     LLM_PROVIDER: 'rules',
     ...options.env,
     PUBLIC_BASE_URL: url,
+    SIMULATED_NETWORK_URL: url,
     TWILIO_AUTH_TOKEN: authToken,
     TWILIO_SIGNATURE: 'enforce',
   });
-  const container = buildContainer(config, {
-    ...(options.model === undefined ? {} : { model: options.model }),
-    ...(options.wait === undefined ? {} : { wait: options.wait }),
-  });
+  const { env: _env, ...overrides } = options;
+  const container = buildContainer(config, overrides);
   server.on('request', createHttpApp(container.http));
   const wss = attachRelay(server, container.http);
 
