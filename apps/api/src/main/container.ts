@@ -17,11 +17,14 @@ import {
   type OutboundCaller,
   type PlaceCallRequest,
 } from '../application/ports.js';
+import { summarizeMissions } from '../domain/insights.js';
 import { LatencyWindow } from '../domain/latency.js';
 import { MuseLanguageModel } from '../infrastructure/llm/muse-language-model.js';
 import { RuleLanguageModel } from '../infrastructure/llm/rule-language-model.js';
 import { HmacLiveAccess, MemoryLiveFeed } from '../infrastructure/live/memory-live-feed.js';
+import { SqliteCallerMemory } from '../infrastructure/persistence/sqlite-caller-memory.js';
 import { SqliteMissionRepository } from '../infrastructure/persistence/sqlite-mission-repository.js';
+import { MEMORY_DAYS } from '../domain/caller-memory.js';
 import { WebPhone } from '../infrastructure/simulation/web-phone.js';
 import { TwilioVoiceTokens } from '../infrastructure/twilio/access-token.js';
 import {
@@ -83,6 +86,10 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
   const feed = new MemoryLiveFeed();
   const store = new SqliteMissionRepository(config.DATABASE_PATH);
   const missions = new LiveMissionRepository(store, feed);
+  // One secret signs live links and keys the caller memory; random per boot outside production.
+  const secret = config.LIVE_SECRET ?? randomBytes(32).toString('hex');
+  const memory = config.MEMORY_ENABLED ? new SqliteCallerMemory(config.DATABASE_PATH, secret) : undefined;
+  memory?.forgetOlderThan(new Date(Date.now() - MEMORY_DAYS * 24 * 60 * 60 * 1000));
   const latency = new LatencyWindow();
   // Without a Twilio account the simulated network still signs every webhook, with a token only this
   // process knows: signatures stay enforced in the public showcase (ADR 0016).
@@ -124,6 +131,7 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
     missions,
     caller: line.caller,
     ...(line.messenger === undefined ? {} : { messenger: line.messenger }),
+    ...(memory === undefined ? {} : { memory }),
     feed,
     clock: systemClock,
     logger: log,
@@ -159,7 +167,11 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
     dispatcher,
     broker,
     feed,
+    ...(memory === undefined ? {} : { memory }),
     ...(overrides.wait === undefined ? {} : { wait: overrides.wait }),
+    onInterrupt: () => {
+      latency.recordInterruption();
+    },
     onTurn: (sample) => {
       latency.record(sample);
       log.info({ ...sample }, 'turn');
@@ -215,9 +227,13 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
       webDist: config.WEB_DIST,
       web: {
         feed,
-        access: new HmacLiveAccess(config.LIVE_SECRET ?? randomBytes(32).toString('hex')),
+        access: new HmacLiveAccess(secret),
         logger: log,
         voiceConversations: new VoiceConversations(),
+        insights: async () => ({
+          missions: summarizeMissions(await missions.recent(1000)),
+          calls: latency.summary(),
+        }),
         ...(webPhone === undefined ? {} : { textCalls: webPhone }),
         ...(voiceTokens === undefined ? {} : { voiceTokens }),
         ...(callMe === undefined ? {} : { callMe }),
@@ -239,6 +255,7 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
       },
     },
     close: () => {
+      memory?.close();
       store.close();
     },
   };

@@ -1,0 +1,113 @@
+{
+  "$comment": "Hablo evals (ADR 0020). Each case is a phone call into Hablo through the real webhooks, relay socket and simulated phone network. Lines are what the caller says, in order; `interrupt: true` barges in on Hablo's next reply as soon as it starts.",
+  "cases": [
+    {
+      "id": "es-booking",
+      "description": "Spanish caller books a check-up at an English-speaking clinic: menu, live consult, callback.",
+      "caller": {
+        "from": "+525512345678",
+        "language": "es-MX",
+        "lines": [
+          {
+            "say": "Hola, soy Ana Ruiz. Llama a la clínica Sunrise al +1 415 555 0134 para una cita de chequeo."
+          },
+          { "say": "Sí" },
+          { "say": "No, gracias" }
+        ]
+      },
+      "target": "human",
+      "expect": {
+        "mission": "completed",
+        "outcome": "achieved",
+        "consult": "answered",
+        "targetLanguage": "en-US"
+      }
+    },
+    {
+      "id": "en-booking",
+      "description": "English caller, same clinic: the whole flow in one language.",
+      "caller": {
+        "from": "+14155550000",
+        "language": "en-US",
+        "lines": [
+          {
+            "say": "Hi, my name is John Smith. Please call Sunrise Clinic at +1 415 555 0134 for a check-up appointment."
+          },
+          { "say": "Yes" },
+          { "say": "No, that's all" }
+        ]
+      },
+      "target": "human",
+      "expect": {
+        "mission": "completed",
+        "outcome": "achieved",
+        "consult": "answered",
+        "targetLanguage": "en-US"
+      }
+    },
+    {
+      "id": "barge-in",
+      "description": "The caller talks over Hablo's first question: Hablo stops at once and answers the new request.",
+      "caller": {
+        "from": "+525512340001",
+        "language": "es-MX",
+        "lines": [
+          { "say": "Hola", "interrupt": true },
+          { "say": "Soy Ana Ruiz. Llama a la clínica Sunrise al +1 415 555 0134 para una cita de chequeo." },
+          { "say": "Sí" },
+          { "say": "No, gracias" }
+        ]
+      },
+      "target": "human",
+      "expect": {
+        "mission": "completed",
+        "outcome": "achieved",
+        "targetLanguage": "en-US"
+      }
+    },
+    {
+      "id": "no-yes-no-call",
+      "description": "The caller never says yes: Hablo must not dial (explicit confirmation guard).",
+      "caller": {
+        "from": "+525512340002",
+        "language": "es-MX",
+        "lines": [
+          { "say": "Soy Ana Ruiz. Llama a la clínica Sunrise al +1 415 555 0134 para una cita de chequeo." },
+          { "say": "Mmm, mejor déjame pensarlo." }
+        ]
+      },
+      "target": "human",
+      "expect": { "mission": "draft" }
+    },
+    {
+      "id": "busy-target",
+      "description": "The clinic line is busy: the mission fails cleanly and the caller is told.",
+      "caller": {
+        "from": "+525512340003",
+        "language": "es-MX",
+        "lines": [
+          { "say": "Soy Ana Ruiz. Llama a la clínica Sunrise al +1 415 555 0134 para una cita de chequeo." },
+          { "say": "Sí" },
+          { "say": "No, gracias" }
+        ]
+      },
+      "target": "busy",
+      "expect": { "mission": "failed", "failure": "busy" }
+    },
+    {
+      "id": "voicemail",
+      "description": "An answering machine picks up: Hablo hangs up instead of talking to it.",
+      "caller": {
+        "from": "+525512340004",
+        "language": "es-MX",
+        "lines": [
+          { "say": "Soy Ana Ruiz. Llama a la clínica Sunrise al +1 415 555 0134 para una cita de chequeo." },
+          { "say": "Sí" },
+          { "say": "No, gracias" }
+        ]
+      },
+      "target": "machine",
+      "expect": { "mission": "failed", "failure": "voicemail" }
+    }
+  ]
+}

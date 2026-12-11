@@ -34,6 +34,8 @@ export interface CallSessionOptions {
   readonly logger: Logger;
   readonly systemPrompt: (context: { readonly language: LanguageCode; readonly now: Date }) => string;
   readonly onTurn?: (sample: TurnSample) => void;
+  /** The caller spoke over Hablo (for the barge-in count). */
+  readonly onInterrupt?: () => void;
   /** Waits before hanging up, so the goodbye is heard. Injected to keep tests instant. */
   readonly wait?: (ms: number) => Promise<void>;
   readonly maxToolRounds?: number;
@@ -148,6 +150,7 @@ export class CallSession {
 
   /** The caller spoke over Hablo. `heard` is what text-to-speech had said when it stopped. */
   async onInterrupt(heard: string): Promise<void> {
+    this.options.onInterrupt?.();
     const turn = this.current;
     turn?.controller.abort();
     await turn?.done;

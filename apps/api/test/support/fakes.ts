@@ -1,8 +1,10 @@
 import { type ToolCall } from '../../src/domain/conversation.js';
 import { type LanguageCode } from '../../src/domain/language.js';
 import { type Mission } from '../../src/domain/mission.js';
+import { type CallerProfile } from '../../src/domain/caller-memory.js';
 import {
   type CallChannel,
+  type CallerMemory,
   type Clock,
   type IdGenerator,
   type LanguageModel,
@@ -179,3 +181,18 @@ export class AcceptAllTickets implements TicketStore {
 const aborted = (signal: AbortSignal): boolean => signal.aborted;
 
 export const instant = (): Promise<void> => Promise.resolve();
+
+/** Caller memory in a Map, keyed by the phone (the real one never stores it, ADR 0019). */
+export class MemoryCallerMemory implements CallerMemory {
+  readonly profiles = new Map<string, CallerProfile>();
+  recall(phone: string): Promise<CallerProfile | null> {
+    return Promise.resolve(this.profiles.get(phone) ?? null);
+  }
+  remember(phone: string, profile: CallerProfile): Promise<void> {
+    this.profiles.set(phone, profile);
+    return Promise.resolve();
+  }
+  forget(phone: string): Promise<boolean> {
+    return Promise.resolve(this.profiles.delete(phone));
+  }
+}

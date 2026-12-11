@@ -176,5 +176,13 @@ describe('web API (ADR 0014, 0015)', () => {
       .get('/api/live/latest?presenter=presenter-key-1234567')
       .expect(200);
     expect(latest.body).toEqual({ conversationId: started.body.callSid, liveKey: started.body.liveKey });
+    await request(server.url).get('/api/insights?presenter=nope').expect(403);
+    const insights = await request(server.url)
+      .get('/api/insights?presenter=presenter-key-1234567')
+      .expect(200);
+    expect(insights.body).toMatchObject({
+      missions: { missions: 0, successRate: null },
+      calls: { interruptions: 0 },
+    });
   });
 });

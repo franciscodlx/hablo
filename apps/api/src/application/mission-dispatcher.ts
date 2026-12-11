@@ -1,3 +1,4 @@
+import { rememberMission } from '../domain/caller-memory.js';
 import { maskPhone } from '../domain/phone.js';
 import {
   attachOutboundCall,
@@ -12,6 +13,7 @@ import { decideDial, decideFollowUp, type OutboundRules, startOfDay } from '../d
 import { smsSummary } from '../domain/phrases.js';
 import { type LiveFeed } from './live.js';
 import {
+  type CallerMemory,
   type Clock,
   type Logger,
   type Messenger,
@@ -51,6 +53,8 @@ export class MissionDispatcher {
       readonly missions: MissionRepository;
       readonly caller: OutboundCaller;
       readonly messenger?: Messenger;
+      /** Returning callers (ADR 0019). */
+      readonly memory?: CallerMemory;
       readonly feed?: LiveFeed;
       readonly clock: Clock;
       readonly logger: Logger;
@@ -131,6 +135,7 @@ export class MissionDispatcher {
     if (mission === null || !needsNotification(mission)) return;
     const notified = markNotified(mission, clock.now());
     await missions.save(notified);
+    await this.learn(notified);
 
     // Only phones get texts: a browser client hears the callback instead.
     const textable = !mission.requesterPhone.startsWith('client:');
@@ -149,6 +154,21 @@ export class MissionDispatcher {
       }
     }
     await this.placeFollowUp(notified, 'callback');
+  }
+
+  /** A verified caller's finished mission goes to their memory (ADR 0019). Never fails the notice. */
+  private async learn(mission: Mission): Promise<void> {
+    const memory = this.deps.memory;
+    if (memory === undefined || mission.rememberCaller !== true) return;
+    try {
+      const previous = await memory.recall(mission.requesterPhone);
+      await memory.remember(
+        mission.requesterPhone,
+        rememberMission(previous, mission, this.deps.clock.now()),
+      );
+    } catch (error) {
+      this.deps.logger.warn({ missionId: mission.id, err: describe(error) }, 'mission not remembered');
+    }
   }
 
   /**

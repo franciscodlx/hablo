@@ -62,6 +62,8 @@ export interface Mission extends MissionDraft {
   readonly consults: readonly Consult[];
   /** When the caller was told the result (callback + SMS, ADR 0012); `null` until then. */
   readonly notifiedAt: string | null;
+  /** The intake came from a verified caller ID: the result may go to their memory (ADR 0019). */
+  readonly rememberCaller?: boolean;
 }
 
 export interface Consult {
@@ -109,6 +111,7 @@ export function draftMission(input: {
   readonly requesterLanguage: LanguageCode;
   readonly draft: MissionDraft;
   readonly now: Date;
+  readonly rememberCaller?: boolean;
 }): Mission {
   const problems = validateDraft(input.draft);
   if (problems.length > 0) throw new MissionError(problems);
@@ -131,6 +134,7 @@ export function draftMission(input: {
     finishedAt: null,
     consults: [],
     notifiedAt: null,
+    ...(input.rememberCaller === true ? { rememberCaller: true } : {}),
   };
 }
 

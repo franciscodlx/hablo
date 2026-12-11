@@ -118,7 +118,7 @@ export function createHttpApp(deps: HttpDependencies): Express {
     });
 
   /** Someone calls Hablo. */
-  app.post(VOICE_PATH, twilioOnly, (req, res) => {
+  app.post(VOICE_PATH, twilioOnly, async (req, res) => {
     const params = formParams(req.body);
     const callSid = params['CallSid'] ?? '';
     const from = params['From'] ?? '';
@@ -128,12 +128,13 @@ export function createHttpApp(deps: HttpDependencies): Express {
     }
     const language =
       params['lang'] ?? (typeof req.query['lang'] === 'string' ? req.query['lang'] : undefined);
-    const plan = desk.answer({
+    const plan = await desk.answer({
       callSid,
       from,
       ...(params['To'] === undefined ? {} : { to: params['To'] }),
       ...(params['Direction'] === undefined ? {} : { direction: params['Direction'] }),
       ...(language === undefined ? {} : { language }),
+      ...(params['StirVerstat'] === undefined ? {} : { stirVerstat: params['StirVerstat'] }),
     });
     deps.web?.voiceConversations.record(from, callSid);
     logger.info({ callSid, from: maskPhone(from), plan: plan.kind }, 'incoming call');

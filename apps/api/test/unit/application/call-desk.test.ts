@@ -5,12 +5,14 @@ import { MissionDispatcher } from '../../../src/application/mission-dispatcher.j
 import { silentLogger } from '../../../src/application/ports.js';
 import { DEMO_CLINIC } from '../../../src/application/receptionist.js';
 import { confirmMission, draftMission, type Mission, startCalling } from '../../../src/domain/mission.js';
-import { outboundOpening, phrasesFor } from '../../../src/domain/phrases.js';
+import { outboundOpening, phrasesFor, welcomeBack } from '../../../src/domain/phrases.js';
+import { type CallerProfile } from '../../../src/domain/caller-memory.js';
 import {
   AcceptAllTickets,
   FakeCaller,
   FixedClock,
   instant,
+  MemoryCallerMemory,
   MemoryMissions,
   RecordingChannel,
   ScriptedModel,
@@ -44,13 +46,19 @@ function mission(overrides: Partial<Mission> = {}): Mission {
 }
 
 function setup(
-  options: { maxConcurrentCalls?: number; model?: ScriptedModel; withDispatcher?: boolean } = {},
+  options: {
+    maxConcurrentCalls?: number;
+    model?: ScriptedModel;
+    withDispatcher?: boolean;
+    memory?: MemoryCallerMemory;
+  } = {},
 ) {
   const missions = new MemoryMissions();
   const caller = new FakeCaller();
   const dispatcher = new MissionDispatcher({
     missions,
     caller,
+    ...(options.memory === undefined ? {} : { memory: options.memory }),
     clock,
     logger: silentLogger,
     settings: {
@@ -79,13 +87,14 @@ function setup(
     maxConcurrentCalls: options.maxConcurrentCalls ?? 2,
     wait: instant,
     ...(options.withDispatcher === false ? {} : { dispatcher }),
+    ...(options.memory === undefined ? {} : { memory: options.memory }),
   });
-  return { desk, missions, caller };
+  return { desk, missions, caller, dispatcher };
 }
 
 describe('CallDesk · intake', () => {
-  it('answers with a ticket and a greeting in the caller probable language', () => {
-    expect(setup().desk.answer({ callSid: 'CA1', from: '+525512345678' })).toEqual({
+  it('answers with a ticket and a greeting in the caller probable language', async () => {
+    expect(await setup().desk.answer({ callSid: 'CA1', from: '+525512345678' })).toEqual({
       kind: 'connect',
       ticket: 'ticket-CA1',
       language: 'es-MX',
@@ -95,7 +104,7 @@ describe('CallDesk · intake', () => {
 
   it('opens a session only with the ticket issued for that call', async () => {
     const { desk } = setup();
-    desk.answer({ callSid: 'CA1', from: '+1' });
+    await desk.answer({ callSid: 'CA1', from: '+1' });
     expect(
       await desk.open({ callSid: 'CA1', from: '+1', ticket: undefined }, new RecordingChannel()),
     ).toEqual({
@@ -115,9 +124,9 @@ describe('CallDesk · intake', () => {
 
   it('turns calls away politely at capacity, and frees the slot on release', async () => {
     const { desk } = setup({ maxConcurrentCalls: 1 });
-    desk.answer({ callSid: 'CA1', from: '+1' });
+    await desk.answer({ callSid: 'CA1', from: '+1' });
     await desk.open({ callSid: 'CA1', from: '+1', ticket: 'ticket-CA1' }, new RecordingChannel());
-    expect(desk.answer({ callSid: 'CA2', from: '+14155550134' })).toEqual({
+    expect(await desk.answer({ callSid: 'CA2', from: '+14155550134' })).toEqual({
       kind: 'busy',
       language: 'en-US',
       message: phrasesFor('en-US').busy,
@@ -130,16 +139,16 @@ describe('CallDesk · intake', () => {
     });
     expect(desk.answerReceptionist({ callSid: 'CA3', from: '+1' })).toEqual({ kind: 'hangup' });
     await desk.release('CA1');
-    expect(desk.answer({ callSid: 'CA2', from: '+1' }).kind).toBe('connect');
+    expect((await desk.answer({ callSid: 'CA2', from: '+1' })).kind).toBe('connect');
   });
 
   it('turns new callers away while draining, but keeps the calls in progress (ADR 0016)', async () => {
     const { desk } = setup();
-    desk.answer({ callSid: 'CA1', from: '+1' });
+    await desk.answer({ callSid: 'CA1', from: '+1' });
     await desk.open({ callSid: 'CA1', from: '+1', ticket: 'ticket-CA1' }, new RecordingChannel());
     desk.startDraining();
     expect(desk.isDraining).toBe(true);
-    expect(desk.answer({ callSid: 'CA2', from: '+525512345678' })).toEqual({
+    expect(await desk.answer({ callSid: 'CA2', from: '+525512345678' })).toEqual({
       kind: 'busy',
       language: 'es-MX',
       message: phrasesFor('es-MX').busy,
@@ -149,7 +158,7 @@ describe('CallDesk · intake', () => {
 
   it('dials the confirmed mission when its intake call ends, and only then', async () => {
     const { desk, missions, caller } = setup();
-    desk.answer({ callSid: 'CAintake', from: '+525512345678' });
+    await desk.answer({ callSid: 'CAintake', from: '+525512345678' });
     await desk.open(
       { callSid: 'CAintake', from: '+525512345678', ticket: 'ticket-CAintake' },
       new RecordingChannel(),
@@ -166,7 +175,7 @@ describe('CallDesk · intake', () => {
 
   it('records missions without dialing when no dispatcher is configured', async () => {
     const { desk, missions } = setup({ withDispatcher: false });
-    desk.answer({ callSid: 'CAintake', from: '+1' });
+    await desk.answer({ callSid: 'CAintake', from: '+1' });
     await desk.open({ callSid: 'CAintake', from: '+1', ticket: 'ticket-CAintake' }, new RecordingChannel());
     await missions.save(confirmMission(mission(), clock.now()));
     expect(await desk.release('CAintake')).toBeNull();
@@ -236,7 +245,7 @@ describe('CallDesk · mission calls (ADR 0009)', () => {
       kind: 'hangup',
     });
     await missions.save(startCalling(confirmMission(mission(), clock.now()), clock.now()));
-    desk.answer({ callSid: 'CA1', from: '+1' });
+    await desk.answer({ callSid: 'CA1', from: '+1' });
     await desk.open({ callSid: 'CA1', from: '+1', ticket: 'ticket-CA1' }, new RecordingChannel());
     expect(
       await desk.answerOutbound({ callSid: 'CAout', missionId: 'ms_1', leg: 'mission', answeredBy: 'human' }),
@@ -283,5 +292,88 @@ describe('CallDesk · demo receptionist (ADR 0010)', () => {
     const session = desk.openLocalReceptionist(new RecordingChannel());
     expect(session.messages[0]).toMatchObject({ role: 'assistant', text: DEMO_CLINIC.greeting });
     expect(desk.activeCalls).toBe(0);
+  });
+});
+
+describe('CallDesk · returning callers (ADR 0019)', () => {
+  const ana: CallerProfile = {
+    name: 'Ana Ruiz',
+    language: 'es-MX',
+    contacts: [{ name: 'Sunrise Family Clinic', phone: '+14155550134', language: 'en-US' }],
+    history: [
+      {
+        targetName: 'Sunrise Family Clinic',
+        goal: 'Book a check-up',
+        result: 'achieved',
+        summary: 'Quedó tu cita el martes.',
+        at: '2026-12-09',
+      },
+    ],
+    updatedAt: '2026-12-09T18:00:00.000Z',
+  };
+  const verified = { stirVerstat: 'TN-Validation-Passed-A' };
+
+  it('welcomes a verified caller back by name, in their language, and briefs the model', async () => {
+    const memory = new MemoryCallerMemory();
+    await memory.remember('+14155559999', ana);
+    const model = new ScriptedModel([[text('¿Llamo otra vez a la clínica?')]]);
+    const { desk } = setup({ memory, model });
+    expect(await desk.answer({ callSid: 'CA1', from: '+14155559999', ...verified })).toMatchObject({
+      kind: 'connect',
+      language: 'es-MX',
+      greeting: welcomeBack('es-MX', 'Ana Ruiz'),
+    });
+    const channel = new RecordingChannel();
+    const opened = await desk.open({ callSid: 'CA1', from: '+14155559999', ticket: 'ticket-CA1' }, channel);
+    expect(opened).toMatchObject({ ok: true, purpose: { kind: 'intake', verified: true } });
+    if (!opened.ok) return;
+    await opened.session.onCallerSpeech('Hola');
+    const system = model.requests[0]?.system ?? '';
+    expect(system).toContain('Memory of this caller');
+    expect(system).toContain('Sunrise Family Clinic: +14155550134, speaks English');
+    expect(system).toContain('Quedó tu cita el martes.');
+  });
+
+  it('treats an unverified caller ID as a stranger, even when the number is remembered', async () => {
+    const memory = new MemoryCallerMemory();
+    await memory.remember('+14155559999', ana);
+    const { desk } = setup({ memory });
+    expect(await desk.answer({ callSid: 'CA1', from: '+14155559999' })).toMatchObject({
+      language: 'en-US',
+      greeting: phrasesFor('en-US').greeting,
+    });
+    expect(
+      await desk.answer({ callSid: 'CA2', from: '+14155559999', stirVerstat: 'TN-Validation-Failed' }),
+    ).toMatchObject({ greeting: phrasesFor('en-US').greeting });
+  });
+
+  it('forgets expired memories instead of using them', async () => {
+    const memory = new MemoryCallerMemory();
+    await memory.remember('+14155559999', { ...ana, updatedAt: '2026-08-01T00:00:00.000Z' });
+    const { desk } = setup({ memory });
+    expect(await desk.answer({ callSid: 'CA1', from: '+14155559999', ...verified })).toMatchObject({
+      greeting: phrasesFor('en-US').greeting,
+    });
+    expect(memory.profiles.size).toBe(0);
+  });
+
+  it("remembers a verified caller's finished mission, and only theirs", async () => {
+    const memory = new MemoryCallerMemory();
+    const { dispatcher, missions } = setup({ memory });
+    const done = (id: string, rememberCaller: boolean): Mission => ({
+      ...mission({ id, status: 'completed', finishedAt: '2026-12-10T18:00:00.000Z' }),
+      outcome: { status: 'achieved', summary: 'Booked', callerSummary: 'Agendado.', details: [] },
+      ...(rememberCaller ? { rememberCaller: true } : {}),
+    });
+    await missions.save(done('ms_a', true));
+    await missions.save({ ...done('ms_b', false), requesterPhone: '+525500000000' });
+    await dispatcher.notify('ms_a');
+    await dispatcher.notify('ms_b');
+    expect([...memory.profiles.keys()]).toEqual(['+525512345678']);
+    expect(memory.profiles.get('+525512345678')).toMatchObject({
+      name: 'Ana Ruiz',
+      contacts: [{ name: 'Sunrise Clinic' }],
+      history: [{ result: 'achieved', summary: 'Agendado.' }],
+    });
   });
 });

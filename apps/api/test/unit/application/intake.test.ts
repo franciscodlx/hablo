@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { intakePrompt } from '../../../src/application/intake-prompt.js';
 import { intakeTools } from '../../../src/application/tools/intake-tools.js';
 import { type Tool, type ToolContext } from '../../../src/application/tools/tool.js';
-import { FixedClock, MemoryMissions, SequentialIds } from '../../support/fakes.js';
+import { type CallerProfile } from '../../../src/domain/caller-memory.js';
+import { FixedClock, MemoryCallerMemory, MemoryMissions, SequentialIds } from '../../support/fakes.js';
 
 function tools() {
   const missions = new MemoryMissions();
@@ -107,5 +108,69 @@ describe('intakePrompt', () => {
     expect(prompt).toContain('No markdown');
     expect(prompt).toContain('emergency');
     expect(prompt).toContain('2026-12-10 18:05');
+  });
+});
+
+describe('memory in the intake (ADR 0019)', () => {
+  const ana: CallerProfile = {
+    name: 'Ana Ruiz',
+    language: 'es-MX',
+    contacts: [],
+    history: [],
+    updatedAt: '2026-12-09T18:00:00.000Z',
+  };
+  const withMemory = (verified: boolean) => {
+    const missions = new MemoryMissions();
+    const memory = new MemoryCallerMemory();
+    const list = intakeTools(
+      { missions, ids: new SequentialIds(), clock: new FixedClock(), memory },
+      { verified },
+    );
+    const byName = (name: string): Tool => list.find((tool) => tool.spec.name === name)!;
+    return { missions, memory, byName };
+  };
+
+  it('marks missions of verified callers to be remembered, and of others not', async () => {
+    const verified = withMemory(true);
+    await verified.byName('draft_mission').run(clinic, context(1));
+    expect((await verified.missions.findByCallSid('CA1'))?.rememberCaller).toBe(true);
+    const stranger = withMemory(false);
+    await stranger.byName('draft_mission').run(clinic, context(1));
+    expect((await stranger.missions.findByCallSid('CA1'))?.rememberCaller).toBeUndefined();
+  });
+
+  it('forgets a verified caller, including the call in progress', async () => {
+    const { memory, missions, byName } = withMemory(true);
+    await memory.remember('+525512345678', ana);
+    await byName('draft_mission').run(clinic, context(1));
+    expect((await byName('forget_me').run({}, context(2))).content).toMatch(/^Forgotten/u);
+    expect(memory.profiles.size).toBe(0);
+    expect((await missions.findByCallSid('CA1'))?.rememberCaller).toBeUndefined();
+    await byName('draft_mission').run({ ...clinic, goal: 'Ask about prices' }, context(3));
+    expect((await missions.findByCallSid('CA1'))?.rememberCaller).toBeUndefined();
+    expect((await byName('forget_me').run({}, context(4))).content).toMatch(/nothing remembered/u);
+  });
+
+  it('erases nothing for an unverified caller ID, or when memory is off', async () => {
+    const { memory, byName } = withMemory(false);
+    await memory.remember('+525512345678', ana);
+    expect((await byName('forget_me').run({}, context(1))).content).toMatch(/could not be verified/u);
+    expect(memory.profiles.size).toBe(1);
+    const off = intakeTools({
+      missions: new MemoryMissions(),
+      ids: new SequentialIds(),
+      clock: new FixedClock(),
+    });
+    const forget = off.find((tool) => tool.spec.name === 'forget_me')!;
+    expect((await forget.run({}, context(1))).content).toMatch(/keeps no memory/u);
+  });
+
+  it('briefs the model only when there is a memory', () => {
+    const now = new Date('2026-12-10T18:00:00Z');
+    expect(intakePrompt({ language: 'es-MX', now })).not.toContain('Memory of this caller');
+    const prompt = intakePrompt({ language: 'es-MX', now, memory: ana });
+    expect(prompt).toContain('- Name: Ana Ruiz. Prefers Spanish.');
+    expect(prompt).toContain('  - none');
+    expect(prompt).toContain('forget_me');
   });
 });

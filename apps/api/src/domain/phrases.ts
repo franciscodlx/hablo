@@ -53,6 +53,24 @@ export function phrasesFor(language: LanguageCode): Phrases {
 }
 
 /**
+ * Greeting of a returning, verified caller (ADR 0019): by name, and saying Hablo remembers, so memory is
+ * never a surprise. They can ask Hablo to forget them at any time.
+ */
+export function welcomeBack(language: LanguageCode, name: string): string {
+  const first = name.trim().split(/\s+/u)[0] ?? name;
+  switch (language) {
+    case 'es-MX':
+      return `Hola de nuevo, ${first}. Soy Hablo. Recuerdo tus llamadas recientes; si prefieres que las olvide, dímelo. ¿A quién llamo hoy?`;
+    case 'pt-BR':
+      return `Olá de novo, ${first}. Sou o Hablo. Lembro das suas ligações recentes; se preferir que eu esqueça, é só dizer. Para quem eu ligo hoje?`;
+    case 'fr-FR':
+      return `Re-bonjour, ${first}. C'est Hablo. Je me souviens de vos appels récents ; si vous préférez que je les oublie, dites-le-moi. Qui dois-je appeler aujourd'hui ?`;
+    case 'en-US':
+      return `Welcome back, ${first}. It's Hablo. I remember your recent calls; if you'd rather I forget them, just say so. Who should I call today?`;
+  }
+}
+
+/**
  * First words of every outbound call, spoken before anything the model says: the AI disclosure is
  * guaranteed by code, not left to the prompt (ADR 0009). The model continues the same reply with the goal.
  */

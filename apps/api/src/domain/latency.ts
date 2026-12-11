@@ -12,6 +12,8 @@ export interface LatencySummary {
   readonly firstTokenP95Ms: number | null;
   readonly turnP50Ms: number | null;
   readonly turnP95Ms: number | null;
+  /** Times callers spoke over Hablo (barge-in), since the server started. */
+  readonly interruptions: number;
 }
 
 /**
@@ -21,12 +23,17 @@ export interface LatencySummary {
 export class LatencyWindow {
   private readonly firstToken: number[] = [];
   private readonly total: number[] = [];
+  private interrupted = 0;
 
   constructor(private readonly size = 500) {}
 
   record(sample: { readonly firstTokenMs: number | null; readonly turnMs: number }): void {
     if (sample.firstTokenMs !== null) push(this.firstToken, Math.round(sample.firstTokenMs), this.size);
     push(this.total, Math.round(sample.turnMs), this.size);
+  }
+
+  recordInterruption(): void {
+    this.interrupted += 1;
   }
 
   summary(): LatencySummary {
@@ -36,6 +43,7 @@ export class LatencyWindow {
       firstTokenP95Ms: percentile(this.firstToken, 95),
       turnP50Ms: percentile(this.total, 50),
       turnP95Ms: percentile(this.total, 95),
+      interruptions: this.interrupted,
     };
   }
 }

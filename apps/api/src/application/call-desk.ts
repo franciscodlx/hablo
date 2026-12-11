@@ -5,7 +5,14 @@ import {
   matchLanguage,
 } from '../domain/language.js';
 import { failMission, type Mission, openConsult } from '../domain/mission.js';
-import { callbackOpening, consultOpening, outboundOpening, phrasesFor } from '../domain/phrases.js';
+import {
+  callbackOpening,
+  consultOpening,
+  outboundOpening,
+  phrasesFor,
+  welcomeBack,
+} from '../domain/phrases.js';
+import { type CallerProfile, callerIsVerified, isStale } from '../domain/caller-memory.js';
 import { CallSession, type CallSessionOptions, type TurnSample } from './call-session.js';
 import { type ConsultBroker, relayAnswerTool } from './consult-broker.js';
 import { callbackPrompt, consultPrompt, simulatedCallerPrompt } from './follow-up-prompts.js';
@@ -15,6 +22,7 @@ import { type MissionDispatcher } from './mission-dispatcher.js';
 import { missionPrompt } from './mission-prompt.js';
 import {
   type CallChannel,
+  type CallerMemory,
   type Clock,
   type IdGenerator,
   type LanguageModel,
@@ -44,7 +52,10 @@ export interface CallDeskDependencies {
   readonly broker?: ConsultBroker;
   /** The live view (ADR 0014). */
   readonly feed?: LiveFeed;
+  /** Returning callers (ADR 0019). Absent: Hablo remembers nobody. */
+  readonly memory?: CallerMemory;
   readonly onTurn?: (sample: TurnSample) => void;
+  readonly onInterrupt?: () => void;
   readonly wait?: (ms: number) => Promise<void>;
 }
 
@@ -56,6 +67,8 @@ export interface IncomingCall {
   readonly direction?: string;
   /** Language chosen on the web page (`lang` parameter of browser calls). */
   readonly language?: string;
+  /** Twilio's STIR/SHAKEN verification of the caller ID (`StirVerstat`). */
+  readonly stirVerstat?: string;
 }
 
 /** How to answer a call: connect it to the relay, or end it with a short message (or none). */
@@ -131,18 +144,49 @@ export class CallDesk {
   }
 
   /** Someone calls Hablo (phone or browser), or answers the call Hablo placed for them ("call me"). */
-  answer(call: IncomingCall): AnswerPlan {
-    const callerPhone =
-      call.direction?.startsWith('outbound') === true && call.to !== undefined ? call.to : call.from;
+  async answer(call: IncomingCall): Promise<AnswerPlan> {
+    // "Call me": Hablo placed the call, so the caller is the number it dialed (`to`).
+    const dialed = call.direction?.startsWith('outbound') === true ? call.to : undefined;
+    const placedByHablo = dialed !== undefined;
+    const callerPhone = dialed ?? call.from;
+    const verified = callerIsVerified({ callerPhone, stirVerstat: call.stirVerstat, placedByHablo });
+    const memory = verified ? await this.recall(callerPhone) : null;
     const chosen = call.language === undefined ? null : matchLanguage(call.language);
-    const language = chosen ?? guessLanguageFromNumber(callerPhone);
+    const language = chosen ?? memory?.language ?? guessLanguageFromNumber(callerPhone);
     const phrases = phrasesFor(language);
     if (this.draining) {
       this.deps.logger.warn({ callSid: call.callSid }, 'call rejected: draining');
       return { kind: 'busy', language, message: phrases.busy };
     }
     if (this.atCapacity(call.callSid)) return { kind: 'busy', language, message: phrases.busy };
-    return this.connect(call.callSid, { kind: 'intake', callerPhone, language }, language, phrases.greeting);
+    const greeting = greetingFor(language, memory);
+    return this.connect(
+      call.callSid,
+      { kind: 'intake', callerPhone, language, ...(verified ? { verified: true } : {}) },
+      language,
+      greeting,
+    );
+  }
+
+  /** The caller's memory, unless there is none, it expired, or memory is off. Never fails the call. */
+  private async recall(phone: string): Promise<CallerProfile | null> {
+    const memory = this.deps.memory;
+    if (memory === undefined) return null;
+    try {
+      const profile = await memory.recall(phone);
+      if (profile === null) return null;
+      if (isStale(profile, this.deps.clock.now())) {
+        await memory.forget(phone);
+        return null;
+      }
+      return profile;
+    } catch (error) {
+      this.deps.logger.warn(
+        { err: error instanceof Error ? error.message : String(error) },
+        'memory unavailable',
+      );
+      return null;
+    }
   }
 
   /**
@@ -291,6 +335,7 @@ export class CallDesk {
       systemPrompt: profile.systemPrompt,
       ...(profile.digitMode === undefined ? {} : { digitMode: profile.digitMode }),
       ...(this.deps.onTurn === undefined ? {} : { onTurn: this.deps.onTurn }),
+      ...(this.deps.onInterrupt === undefined ? {} : { onInterrupt: this.deps.onInterrupt }),
       ...(this.deps.wait === undefined ? {} : { wait: this.deps.wait }),
     });
   }
@@ -330,15 +375,17 @@ export class CallDesk {
   private async profile(purpose: SessionPurpose, callSid: string): Promise<Profile | null> {
     if (purpose.kind === 'intake') {
       const language = purpose.language;
+      const verified = purpose.verified === true;
+      const memory = verified ? await this.recall(purpose.callerPhone) : null;
       return {
         conversationId: callSid,
         leg: 'intake',
         callerPhone: purpose.callerPhone,
         language,
-        greeting: phrasesFor(language).greeting,
+        greeting: greetingFor(language, memory),
         greetingBy: 'relay',
-        tools: intakeTools(this.deps),
-        systemPrompt: intakePrompt,
+        tools: intakeTools(this.deps, { verified }),
+        systemPrompt: (context) => intakePrompt({ ...context, memory }),
       };
     }
     if (purpose.kind === 'receptionist') return this.receptionistProfile();
@@ -404,6 +451,12 @@ export class CallDesk {
       digitMode: 'single',
     };
   }
+}
+
+/** The intake greeting: by name for a remembered caller (ADR 0019), the standard one otherwise. */
+function greetingFor(language: LanguageCode, memory: CallerProfile | null): string {
+  const name = memory?.name ?? null;
+  return name === null ? phrasesFor(language).greeting : welcomeBack(language, name);
 }
 
 /** Whether an outbound leg still makes sense for the mission's current state. */

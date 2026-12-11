@@ -22,4 +22,6 @@ test('the skip link jumps to the content', async ({ page }) => {
 test('a bad presenter link says so', async ({ page }) => {
   await page.goto('/present?key=wrong-key-0000000000');
   await expect(page.getByRole('alert')).toHaveText('This presenter link is not valid.');
+  await page.goto('/insights?key=wrong-key-0000000000');
+  await expect(page.getByRole('alert')).toHaveText('This insights link is not valid.');
 });

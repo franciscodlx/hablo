@@ -1,3 +1,4 @@
+import { type CallerProfile } from '../domain/caller-memory.js';
 import { type Message, type ToolCall } from '../domain/conversation.js';
 import { type LanguageCode } from '../domain/language.js';
 import { type Mission } from '../domain/mission.js';
@@ -51,9 +52,26 @@ export interface MissionRepository {
   dialsSince(requesterPhone: string | null, since: Date): Promise<number>;
 }
 
+/**
+ * What Hablo remembers about returning callers (ADR 0019), keyed by their phone number. Implementations
+ * must not store the number in the clear.
+ */
+export interface CallerMemory {
+  recall(phone: string): Promise<CallerProfile | null>;
+  remember(phone: string, profile: CallerProfile): Promise<void>;
+  /** Returns whether there was anything to forget. */
+  forget(phone: string): Promise<boolean>;
+}
+
 /** What a relay session is for: the intake call, an outbound mission call, or the demo receptionist. */
 export type SessionPurpose =
-  | { readonly kind: 'intake'; readonly callerPhone: string; readonly language: LanguageCode }
+  | {
+      readonly kind: 'intake';
+      readonly callerPhone: string;
+      readonly language: LanguageCode;
+      /** The caller ID is vouched for: memory may be used (ADR 0019). */
+      readonly verified?: boolean;
+    }
   | { readonly kind: OutboundLeg; readonly missionId: string }
   | { readonly kind: 'receptionist' };
 

@@ -56,6 +56,15 @@ test('a whole mission by typing: menu, consult, booking, callback (ADR 0015)', a
   await page.goto(`/present?key=${PRESENTER_KEY}`);
   await expect(page.getByRole('heading', { name: 'Calling la clínica Sunrise' })).toBeVisible();
   await expectAccessible(page);
+
+  // Insights count the mission, the bridged languages and the live consult (ADR 0020).
+  await page.goto(`/insights?key=${PRESENTER_KEY}`);
+  await expect(page.getByRole('heading', { name: 'How Hablo is doing' })).toBeVisible();
+  await expect(page.getByRole('table', { name: 'Languages bridged' })).toContainText('Spanish → English');
+  await expect(
+    page.getByRole('table', { name: 'Outcomes' }).getByRole('row', { name: /^Achieved/u }),
+  ).toContainText(/[1-9]/u);
+  await expectAccessible(page);
 });
 
 test('the keypad sends digits and hanging up ends the line', async ({ page }) => {

@@ -586,3 +586,72 @@ textarea {
   margin: 0;
   font-weight: 700;
 }
+
+/* Insights (ADR 0020): stat tiles and two small tables, in the text inks only. */
+.insights {
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 2rem 1.25rem 4rem;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+  gap: 0.75rem;
+  margin: 1.5rem 0 2rem;
+}
+.tile {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1rem 1.1rem;
+}
+.tile dt {
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+}
+.tile dd {
+  margin: 0.35rem 0 0;
+  font-family: var(--sans);
+  font-size: 1.75rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+.insight-tables {
+  display: grid;
+  align-items: start;
+  grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+  gap: 1.5rem;
+}
+.insight-tables table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.insight-tables caption {
+  text-align: left;
+  font-weight: 600;
+  padding: 0 0 0.5rem;
+}
+.insight-tables th,
+.insight-tables td {
+  text-align: left;
+  padding: 0.55rem 0.8rem;
+  border-top: 1px solid var(--border);
+}
+.insight-tables thead th {
+  color: var(--ink-soft);
+  font-weight: 500;
+  border-top: 0;
+}
+.insight-tables td {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.insight-tables tbody th {
+  font-weight: 400;
+}
+.insight-tables thead th:last-child {
+  text-align: right;
+}

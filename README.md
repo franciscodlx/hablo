@@ -12,9 +12,9 @@ powered by **Meta Muse**.
 people with speech or hearing difficulties, and anyone who dreads phone calls. Phone calls are still how
 most of the world gets things done, so they shouldn't be a barrier.
 
-> Status: **iteration 5 of 7**: intake, outbound call, phone menus, live consult, result callback + SMS,
-> a web app to try it (by typing, from the browser, or "call me") with a live view of every line, and a
-> hardened production image with toll-fraud guards.
+> Status: **iteration 6 of 7**: intake, outbound call, phone menus, live consult, result callback + SMS,
+> a web app to try it (by typing, from the browser, or "call me") with a live view of every line, a
+> hardened production image with toll-fraud guards, memory for returning callers, and evals.
 > See [Roadmap](#roadmap).
 
 ```text
@@ -169,6 +169,7 @@ pnpm infra:apply                 # Hablo's own Cloudflare Tunnel + DNS record (O
 pnpm deploy:homelab [--sync-env] [--tunnel]  # build on the homelab, start app + tunnel connector, health check
 pnpm smoke                       # checks a running server (SMOKE_URL); --mission runs a text-call mission
 pnpm twilio:setup [--apply]      # numbers + TwiML App → the deployment; reports dialing permissions
+pnpm eval [--model=muse]         # evals: outcomes, disclosure, languages, barge-in, latency (Muse costs tokens)
 ```
 
 ## Configuration
@@ -194,6 +195,7 @@ See [`.env.example`](.env.example). Highlights:
 | `CALL_ME_CODE`                                            | —                    | Enables "call me" on the web page (demo/live).                                 |
 | `PRESENTER_KEY` / `LIVE_SECRET`                           | — / random per boot  | Presenter view; signing key of live-view links.                                |
 | `MAX_CONCURRENT_CALLS` / `MAX_CALL_SECONDS`               | `5` / `600`          | Anti-abuse limits.                                                             |
+| `MEMORY_ENABLED`                                          | `true`               | Remember verified returning callers for 90 days (ADR 0019).                    |
 | `TRUST_PROXY` / `DRAIN_SECONDS`                           | `loopback` / `30`    | Client addresses behind proxies; how long a deploy waits for calls (ADR 0016). |
 
 ## Architecture
@@ -210,18 +212,22 @@ apps/api/
   src/presentation/    webhooks, TwiML, ConversationRelay socket, web API (text calls, voice tokens, call me, SSE)
   src/shared/          Twilio request signatures
   src/main/            config + composition root
-  scripts/             pnpm call, pnpm demo, pnpm smoke, pnpm twilio:setup
+  scripts/             pnpm call, pnpm demo, pnpm smoke, pnpm twilio:setup, pnpm eval
+  evals/               eval cases (reports/ is generated)
 deploy/                compose (hardened app + tunnel connector), deploy, container smoke test, infra/ (OpenTofu)
 ```
 
 ## Quality
 
-- 173 API tests (Vitest): domain, call session (barge-in, preemption, tool loops, quiet turns, keys, notes,
+- 194 API tests (Vitest): domain, call session (barge-in, preemption, tool loops, quiet turns, keys, notes,
   failures, time limit, lazy opening), tools, dispatcher and dial policy, consult broker, adapters (Muse,
   Twilio REST + SMS, SQLite), and full missions over HTTP + WebSocket through the simulated phone network:
   phone menu, live consult, unreachable caller, answering machines, busy, no-answer, SMS and callback;
-  the web API with the live view over SSE; production config, toll-fraud guards and drain. ~97 % line
-  coverage.
+  the web API with the live view over SSE; production config, toll-fraud guards and drain; caller
+  memory (sealed storage, verified callers only, forget me). ~97 % line coverage.
+- Evals (`pnpm eval`, ADR 0020): scripted calls through the real server, scored on outcome, AI
+  disclosure, each side's language, barge-in (tokens after the interrupt) and first-word latency. They
+  gate `pnpm check` with the rule brain; `pnpm eval --model=muse` measures Muse with the same cases.
 - Playwright + axe (`pnpm e2e`, desktop and mobile): the whole mission driven from the browser, keypad,
   presenter view, and no WCAG 2.2 AA violations on any screen.
 - `pnpm container:smoke`: the production image refuses unsafe settings, runs hardened and completes a
@@ -235,7 +241,7 @@ deploy/                compose (hardened app + tunnel connector), deploy, contai
 3. ✅ **Real-world calls**: phone menus (DTMF), hold, live consult with the caller on a second line, result callback + SMS.
 4. ✅ **Web**: call by typing, call from the browser (Voice JS SDK), "call me", live view of every line, presenter view, Playwright + axe.
 5. ✅ **Production**: hardened image, homelab deployment behind its own Cloudflare Tunnel (OpenTofu), safe profiles, drain, toll-fraud guards, Twilio setup script, CI. (Real number: pending the account upgrade.)
-6. **Memory & insight**: remember returning callers, summaries, evals for latency and interruptions.
+6. ✅ **Memory & insight**: remember verified returning callers (sealed, forget on request), evals for outcomes, disclosure, languages, barge-in and latency, insights page.
 7. **Submission**: demo video, architecture diagram, Devpost write-up.
 
 ## License

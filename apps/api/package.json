@@ -15,7 +15,8 @@
     "call": "tsx --env-file-if-exists=../../.env scripts/call.ts",
     "demo": "tsx --env-file-if-exists=../../.env scripts/demo.ts",
     "smoke": "tsx scripts/smoke.ts",
-    "twilio:setup": "tsx --env-file-if-exists=../../.env scripts/twilio-setup.ts"
+    "twilio:setup": "tsx --env-file-if-exists=../../.env scripts/twilio-setup.ts",
+    "eval": "tsx --env-file-if-exists=../../.env scripts/eval.ts"
   },
   "dependencies": {
     "better-sqlite3": "12.4.1",

@@ -116,6 +116,14 @@ caller ─▶ Twilio ─▶ Cloudflare edge ─▶ cloudflared (nitro-lab) ─�
 - `SIGTERM` → `CallDesk.startDraining()`: new callers hear "busy", `/healthz` is 503, calls in progress
   get `DRAIN_SECONDS`, then sockets close and SQLite flushes.
 
+## Memory, evals and insights (ADR 0019, 0020)
+
+- `CallDesk.answer` checks `callerIsVerified` (STIR/SHAKEN A or "call me"), recalls the profile, greets
+  by name and briefs the intake prompt; `MissionDispatcher.notify` teaches the profile when a mission
+  ends (`rememberMission`, pure). `SqliteCallerMemory` keys by HMAC and seals with AES-256-GCM.
+- `scripts/lib/evals.ts` runs `evals/cases.json` against fresh real servers and scores each case;
+  `domain/insights.ts` aggregates missions for `/api/insights` (counts only).
+
 ## Latency
 
 `CallSession` reports, per turn, `firstTokenMs` (end of the caller's speech → first token sent to TTS)

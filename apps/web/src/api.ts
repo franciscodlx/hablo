@@ -10,6 +10,26 @@ export interface ServerConfig {
   readonly callMe: boolean;
 }
 
+/** Aggregates for the presenter (ADR 0020): counts and latencies only. */
+export interface Insights {
+  readonly missions: {
+    readonly missions: number;
+    readonly byStatus: Readonly<Record<string, number>>;
+    readonly outcomes: Readonly<Record<string, number>>;
+    readonly successRate: number | null;
+    readonly languagePairs: readonly { readonly pair: string; readonly count: number }[];
+    readonly failures: readonly { readonly reason: string; readonly count: number }[];
+    readonly consults: { readonly asked: number; readonly answered: number };
+    readonly remembered: number;
+  };
+  readonly calls: {
+    readonly turns: number;
+    readonly firstTokenP50Ms: number | null;
+    readonly firstTokenP95Ms: number | null;
+    readonly interruptions: number;
+  };
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -59,6 +79,9 @@ export const api = {
     call<{ conversationId: string | null; liveKey?: string }>(
       `/api/live/latest?presenter=${encodeURIComponent(presenterKey)}`,
     ),
+
+  insights: (presenterKey: string) =>
+    call<Insights>(`/api/insights?presenter=${encodeURIComponent(presenterKey)}`),
 
   liveUrl: (conversationId: string, key: string) =>
     `/api/live/${conversationId}/events?key=${encodeURIComponent(key)}`,

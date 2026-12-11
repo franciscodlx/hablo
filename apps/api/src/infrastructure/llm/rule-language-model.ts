@@ -4,7 +4,9 @@ import {
   CONSULT_HEADING,
   SIMULATED_CALLER_HEADING,
 } from '../../application/follow-up-prompts.js';
+import { MEMORY_HEADING } from '../../application/intake-prompt.js';
 import { MISSION_BRIEF_HEADING } from '../../application/mission-prompt.js';
+import { languageName, type LanguageCode, SUPPORTED_LANGUAGES } from '../../domain/language.js';
 import { type LanguageModel, type LlmEvent, type LlmRequest } from '../../application/ports.js';
 import { RECEPTIONIST_HEADING } from '../../application/receptionist.js';
 
@@ -64,6 +66,11 @@ export class RuleLanguageModel implements LanguageModel {
           );
         case 'end_call':
           return say('Goodbye!', '¡Hasta luego!');
+        case 'forget_me':
+          return say(
+            "Done, I've forgotten your calls. Who should I call today?",
+            'Listo, ya olvidé tus llamadas. ¿A quién llamo hoy?',
+          );
         default:
           return say('Okay.', 'Muy bien.');
       }
@@ -78,6 +85,24 @@ export class RuleLanguageModel implements LanguageModel {
     }
     if (drafted && !confirmed && word(text, 'yes|yeah|sure|please do|s[ií]|claro|dale')) {
       return [toolCall('confirm_mission', {})];
+    }
+    if (word(text, 'forget me|forget my|olv[ií]dame|olvida mis|borra mis')) {
+      return [toolCall('forget_me', {})];
+    }
+    // A returning caller (ADR 0019): "call the clinic again" reuses a remembered contact.
+    const known = rememberedContact(request.system, text);
+    if (known !== null && !drafted && word(text, 'again|otra vez|de nuevo')) {
+      return [
+        toolCall('draft_mission', {
+          targetName: known.name,
+          targetPhone: known.phone,
+          targetLanguage: known.language,
+          goal: known.goal ?? text,
+          facts: [],
+          limits: [],
+          ...(known.requester === null ? {} : { requesterName: known.requester }),
+        }),
+      ];
     }
     const phone = /\+[\d\s().-]{8,}\d/u.exec(text)?.[0];
     if (phone !== undefined) {
@@ -106,6 +131,44 @@ export class RuleLanguageModel implements LanguageModel {
       '¿A quién llamo y cuál es su número con lada internacional?',
     );
   }
+}
+
+/** The remembered contact a caller refers to ("la clínica"), or the most recent one; with its last goal. */
+function rememberedContact(
+  system: string,
+  text: string,
+): {
+  name: string;
+  phone: string;
+  language: LanguageCode;
+  goal: string | null;
+  requester: string | null;
+} | null {
+  const at = system.indexOf(MEMORY_HEADING);
+  if (at < 0) return null;
+  const memory = system.slice(at);
+  const contacts = [...memory.matchAll(/^ {2}- (.+?): (\+\d{8,15}), speaks (\w+)$/gmu)].flatMap((match) => {
+    const language = SUPPORTED_LANGUAGES.find((code) => languageName(code) === match[3]);
+    return match[1] === undefined || match[2] === undefined || language === undefined
+      ? []
+      : [{ name: match[1], phone: match[2], language }];
+  });
+  const lower = text.toLowerCase();
+  const named = contacts.find((contact) =>
+    contact.name
+      .toLowerCase()
+      .split(/\s+/u)
+      .some((part) => part.length > 3 && lower.includes(part)),
+  );
+  const contact = named ?? contacts[0];
+  if (contact === undefined) return null;
+  const goal = new RegExp(`^ {2}- \\S+ ${escape(contact.name)}: "(.+?)" →`, 'mu').exec(memory)?.[1] ?? null;
+  const requester = /^- Name: (.+?)\. Prefers/mu.exec(memory)?.[1] ?? null;
+  return { ...contact, goal, requester: requester === 'unknown' ? null : requester };
+}
+
+function escape(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 }
 
 const SLOT = /((?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day at \d{1,2}:\d{2} [AP]M)/iu;

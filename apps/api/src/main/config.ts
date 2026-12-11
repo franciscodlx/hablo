@@ -78,6 +78,12 @@ const schema = z.object({
   /** "Call me" calls per 24 hours across everyone (ADR 0017). */
   CALL_ME_DAILY_LIMIT: z.coerce.number().int().min(1).max(500).default(30),
 
+  /** Remember returning, verified callers for 90 days (ADR 0019). */
+  MEMORY_ENABLED: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((value) => value === 'true'),
+
   MAX_CONCURRENT_CALLS: z.coerce.number().int().min(1).max(100).default(5),
   MAX_CALL_SECONDS: z.coerce.number().int().min(30).max(3600).default(600),
 

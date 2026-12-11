@@ -7,7 +7,9 @@ import { type CallMe } from '../application/call-me.js';
 import { type LiveAccess, type LiveEvent, type LiveFeedReader } from '../application/live.js';
 import { type Logger } from '../application/ports.js';
 import { type TextCalls, type VoiceTokens } from '../application/web-ports.js';
+import { type MissionInsights } from '../domain/insights.js';
 import { isSupportedLanguage, SUPPORTED_LANGUAGES } from '../domain/language.js';
+import { type LatencySummary } from '../domain/latency.js';
 import { SlidingWindowLimiter } from '../domain/rate-limit.js';
 
 export interface WebApiDependencies {
@@ -23,6 +25,8 @@ export interface WebApiDependencies {
   readonly presenterKey?: string;
   /** Hablo's public number, shown on the page. */
   readonly phoneNumber?: string;
+  /** Aggregates for the presenter (ADR 0020): counts and latencies, nothing personal. */
+  readonly insights?: () => Promise<{ readonly missions: MissionInsights; readonly calls: LatencySummary }>;
   /** Browser identity → its latest conversation, filled by the voice webhook. */
   readonly voiceConversations: VoiceConversations;
   readonly now?: () => number;
@@ -204,6 +208,15 @@ export function registerWebApi(app: Express, deps: WebApiDependencies): void {
   });
 
   // --- Live view (ADR 0014) ----------------------------------------------------------------
+
+  app.get('/api/insights', async (req, res) => {
+    const key = typeof req.query['presenter'] === 'string' ? req.query['presenter'] : '';
+    if (deps.presenterKey === undefined || key !== deps.presenterKey || deps.insights === undefined) {
+      res.status(403).json({ error: 'forbidden' });
+      return;
+    }
+    res.json(await deps.insights());
+  });
 
   app.get('/api/live/latest', (req, res) => {
     const key = typeof req.query['presenter'] === 'string' ? req.query['presenter'] : '';

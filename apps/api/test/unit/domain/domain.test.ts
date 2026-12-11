@@ -185,6 +185,7 @@ describe('latency', () => {
       firstTokenP95Ms: 300,
       turnP50Ms: 1000,
       turnP95Ms: 1100,
+      interruptions: 0,
     });
   });
 });

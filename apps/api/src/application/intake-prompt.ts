@@ -1,10 +1,18 @@
+import { type CallerProfile } from '../domain/caller-memory.js';
 import { languageName, type LanguageCode } from '../domain/language.js';
+
+/** Marks the memory section; the offline rule brain reads the contacts listed under it. */
+export const MEMORY_HEADING = 'Memory of this caller';
 
 /**
  * System prompt of the intake call: the caller tells Hablo which call to make for them.
  * Written for the ear (ADR 0003): the output becomes speech, never screen text.
  */
-export function intakePrompt(context: { readonly language: LanguageCode; readonly now: Date }): string {
+export function intakePrompt(context: {
+  readonly language: LanguageCode;
+  readonly now: Date;
+  readonly memory?: CallerProfile | null;
+}): string {
   return `You are Hablo, an AI phone assistant. People call you so that you make a phone call FOR them: to a clinic, a landlord, a school, a utility, any business. Many callers are immigrants, older adults, or people who cannot or do not want to make the call themselves. Be warm, patient and brief.
 
 You are speaking on a live phone call. Everything you write is read aloud by text-to-speech:
@@ -30,5 +38,29 @@ Rules:
 - Refuse calls meant to harass, deceive, impersonate someone, or contact a person who does not want to be contacted.
 - When you call someone, you will always say you are an AI assistant calling on the caller's behalf.
 
-Current date and time (UTC): ${context.now.toISOString().slice(0, 16).replace('T', ' ')}.`;
+Current date and time (UTC): ${context.now.toISOString().slice(0, 16).replace('T', ' ')}.${memorySection(context.memory ?? null)}`;
+}
+
+/**
+ * What Hablo remembers (ADR 0019), as data for the model. Only for verified callers: the greeting already
+ * welcomed them back by name and told them Hablo remembers.
+ */
+function memorySection(memory: CallerProfile | null): string {
+  if (memory === null) return '';
+  const contacts = memory.contacts.map(
+    (contact) => `  - ${contact.name}: ${contact.phone}, speaks ${languageName(contact.language)}`,
+  );
+  const calls = memory.history.map(
+    (call) =>
+      `  - ${call.at} ${call.targetName}: "${call.goal}" → ${call.result}${call.summary === '' ? '' : `: ${call.summary}`}`,
+  );
+  return `
+
+${MEMORY_HEADING} (they used Hablo before; their number is verified, and they were told you remember):
+- Name: ${memory.name ?? 'unknown'}. Prefers ${languageName(memory.language)}.
+- Known contacts, most recent first:
+${contacts.length > 0 ? contacts.join('\n') : '  - none'}
+- Recent calls:
+${calls.length > 0 ? calls.join('\n') : '  - none'}
+Use it to save them time: offer to call a known contact again, and confirm what you know instead of asking again (their name, a number). Do not read old numbers or results aloud unless they ask. Facts for a new call still come from the caller, not from memory. If they ask you to forget them, call forget_me.`;
 }

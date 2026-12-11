@@ -7,6 +7,7 @@ import { navigate, textClients, useLocation } from './lib/router';
 import { startVoiceCall, type VoiceSession, waitForConversation } from './lib/voice';
 import { Conversation } from './pages/Conversation';
 import { Home } from './pages/Home';
+import { InsightsPage } from './pages/Insights';
 import { Presenter } from './pages/Presenter';
 
 const LANGUAGES: readonly LanguageCode[] = ['en-US', 'es-MX', 'pt-BR', 'fr-FR'];
@@ -114,6 +115,8 @@ export function App() {
         banner={voiceBanner}
       />
     );
+  } else if (url.pathname === '/insights' && key !== null) {
+    page = <InsightsPage presenterKey={key} />;
   } else if (url.pathname === '/present' && key !== null) {
     page = <Presenter presenterKey={key} language={language} />;
   } else {

@@ -30,7 +30,8 @@
     "deploy:homelab": "deploy/deploy.sh",
     "twilio:setup": "pnpm --filter @hablo/api twilio:setup",
     "infra:plan": "deploy/infra.sh plan",
-    "infra:apply": "deploy/infra.sh apply"
+    "infra:apply": "deploy/infra.sh apply",
+    "eval": "pnpm --filter @hablo/api eval"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",

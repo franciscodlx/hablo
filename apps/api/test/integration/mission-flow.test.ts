@@ -5,6 +5,7 @@ import { startLocalServer, type LocalServer } from '../../scripts/lib/local-serv
 import { SimulatedCall } from '../../scripts/lib/twilio-simulator.js';
 import { type OutboundLeg, type PlaceCallRequest } from '../../src/application/ports.js';
 import { DEMO_CLINIC } from '../../src/application/receptionist.js';
+import { welcomeBack } from '../../src/domain/phrases.js';
 import { type Mission } from '../../src/domain/mission.js';
 import {
   type AnswerScenario,
@@ -227,5 +228,73 @@ describe('outbound webhooks', () => {
       .type('form')
       .send({ From: '+1' })
       .expect(400);
+  });
+});
+
+describe('a returning caller (ADR 0019)', () => {
+  const verified = { StirVerstat: 'TN-Validation-Passed-A' };
+
+  it('is welcomed back by name, asks for "the clinic again", and can be forgotten', async () => {
+    const { local } = await start();
+    // First call, from a verified number: the whole mission, remembered when it ends.
+    const first = await SimulatedCall.dial({
+      serverUrl: local.url,
+      authToken: local.authToken,
+      from: '+525512345678',
+      params: verified,
+    });
+    await first.call.say(
+      'Hola, soy Ana Ruiz. Llama a la clínica Sunrise al +1 415 555 0134 para una cita de chequeo.',
+      'es-MX',
+    );
+    await first.call.say('Sí', 'es-MX');
+    await first.call.say('No, gracias', 'es-MX');
+    await first.call.closed;
+    await settled(local);
+
+    // Second call: by name, and "otra vez" reuses the remembered clinic, number and goal.
+    const second = await SimulatedCall.dial({
+      serverUrl: local.url,
+      authToken: local.authToken,
+      from: '+525512345678',
+      params: verified,
+    });
+    expect(second.twiml.greeting).toBe(welcomeBack('es-MX', 'Ana Ruiz'));
+    const readBack = await second.call.say('Llama otra vez a la clínica, por favor.', 'es-MX');
+    expect(readBack.text).toContain('¿Hago la llamada?');
+    const [redraft] = await local.container.missions.recent(1);
+    expect(redraft).toMatchObject({
+      targetPhone: '+14155550134',
+      goal: 'Book a check-up appointment next week',
+      requesterName: 'Ana Ruiz',
+      rememberCaller: true,
+    });
+
+    // "Forget me": the memory is gone and this call's mission will not be remembered.
+    const forgotten = await second.call.say('Olvídame, por favor.', 'es-MX');
+    expect(forgotten.text).toContain('ya olvidé');
+    await second.call.hangUp();
+    const third = await SimulatedCall.dial({
+      serverUrl: local.url,
+      authToken: local.authToken,
+      from: '+525512345678',
+      params: verified,
+    });
+    expect(third.twiml.greeting).not.toContain('de nuevo');
+    await third.call.hangUp();
+  });
+
+  it('does not recognize the same number without a verified caller ID', async () => {
+    const { local } = await start();
+    await intake(local); // unverified: nothing is remembered
+    await settled(local);
+    const again = await SimulatedCall.dial({
+      serverUrl: local.url,
+      authToken: local.authToken,
+      from: '+525512345678',
+      params: verified,
+    });
+    expect(again.twiml.greeting).not.toContain('de nuevo');
+    await again.call.hangUp();
   });
 });
