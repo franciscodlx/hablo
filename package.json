@@ -31,7 +31,8 @@
     "twilio:setup": "pnpm --filter @hablo/api twilio:setup",
     "infra:plan": "deploy/infra.sh plan",
     "infra:apply": "deploy/infra.sh apply",
-    "eval": "pnpm --filter @hablo/api eval"
+    "eval": "pnpm --filter @hablo/api eval",
+    "screenshots": "playwright test -c playwright.screenshots.config.ts"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",

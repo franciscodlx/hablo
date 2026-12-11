@@ -1,0 +1,148 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
+  <title id="title">Hablo architecture</title>
+  <desc id="desc">The caller reaches Twilio by phone or browser. Twilio ConversationRelay turns speech into text over a signed WebSocket to the Hablo server, which streams Meta Muse replies back as text for speech. Hablo places the mission, consult and callback legs through the Twilio REST API, texts the result, and shows every line live on the web.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#1f3a5f"/>
+    </marker>
+    <marker id="arrow-hablo" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#8a3b12"/>
+    </marker>
+    <style>
+      .title { font-size: 34px; font-weight: 700; fill: #1b2430; }
+      .subtitle { font-size: 18px; fill: #4a5563; }
+      .h { font-size: 21px; font-weight: 700; fill: #1b2430; }
+      .t { font-size: 15.5px; fill: #1b2430; }
+      .s { font-size: 14px; fill: #4a5563; }
+      .label { font-size: 14px; fill: #1f3a5f; font-weight: 600; }
+      .label-hablo { font-size: 14px; fill: #8a3b12; font-weight: 600; }
+      .box { fill: #fffdf8; stroke: #d9cfbd; stroke-width: 1.5; }
+      .twilio { fill: #fdecee; stroke: #e0a5ac; stroke-width: 1.5; }
+      .hablo { fill: #fff6df; stroke: #e2c27a; stroke-width: 1.5; }
+      .muse { fill: #e9f0fa; stroke: #a9bfdc; stroke-width: 1.5; }
+      .layer { fill: #fffdf8; stroke: #e2c27a; stroke-width: 1; }
+      .flow { stroke: #1f3a5f; stroke-width: 2; fill: none; }
+      .flow-hablo { stroke: #8a3b12; stroke-width: 2; fill: none; stroke-dasharray: 7 5; }
+    </style>
+  </defs>
+
+  <rect width="1600" height="1000" fill="#f7f2e8"/>
+  <text x="48" y="62" class="title">Hablo — "Tell me what you need. I'll make the call."</text>
+  <text x="48" y="94" class="subtitle">Twilio ConversationRelay + Programmable Voice, Meta Muse, one orchestrator for every call leg</text>
+
+  <!-- Caller -->
+  <rect x="48" y="150" width="250" height="250" rx="16" class="box"/>
+  <text x="70" y="186" class="h">📞 The caller</text>
+  <text x="70" y="216" class="t">Any language: English,</text>
+  <text x="70" y="238" class="t">Spanish, Portuguese, French</text>
+  <text x="70" y="272" class="s">• dials the Hablo number</text>
+  <text x="70" y="296" class="s">• or calls from the browser</text>
+  <text x="70" y="320" class="s">  (Voice JS SDK)</text>
+  <text x="70" y="344" class="s">• or types: text calls</text>
+  <text x="70" y="368" class="s">• or "call me" on the page</text>
+
+  <!-- Target -->
+  <rect x="1302" y="150" width="250" height="250" rx="16" class="box"/>
+  <text x="1324" y="186" class="h">🏥 The callee</text>
+  <text x="1324" y="216" class="t">Clinic, landlord, school,</text>
+  <text x="1324" y="238" class="t">utility — in their language</text>
+  <text x="1324" y="272" class="s">• phone menu → keys pressed</text>
+  <text x="1324" y="296" class="s">• hold → Hablo stays silent</text>
+  <text x="1324" y="320" class="s">• voicemail → Hablo hangs up</text>
+  <text x="1324" y="344" class="s">• hears the AI disclosure first</text>
+  <text x="1324" y="368" class="s">  (fixed in code)</text>
+
+  <!-- Twilio -->
+  <rect x="380" y="130" width="840" height="290" rx="18" class="twilio"/>
+  <text x="404" y="166" class="h">Twilio</text>
+  <rect x="404" y="184" width="380" height="216" rx="12" class="box"/>
+  <text x="424" y="214" class="h">ConversationRelay</text>
+  <text x="424" y="242" class="t">Speech-to-text, multilingual (lang per turn)</text>
+  <text x="424" y="266" class="t">Text-to-speech per language</text>
+  <text x="424" y="290" class="t">Barge-in: interrupt + what was heard</text>
+  <text x="424" y="314" class="t">DTMF in, sendDigits out</text>
+  <text x="424" y="350" class="s">One relay WebSocket per call leg:</text>
+  <text x="424" y="372" class="s">intake · mission · consult · callback</text>
+  <rect x="808" y="184" width="388" height="216" rx="12" class="box"/>
+  <text x="828" y="214" class="h">Programmable Voice &amp; Messaging</text>
+  <text x="828" y="242" class="t">Phone numbers + signed voice webhooks</text>
+  <text x="828" y="266" class="t">REST Calls: outbound legs, AMD,</text>
+  <text x="828" y="290" class="t">status callbacks, time limits</text>
+  <text x="828" y="314" class="t">SMS with the result</text>
+  <text x="828" y="350" class="s">Voice JS SDK access tokens (browser calls)</text>
+  <text x="828" y="372" class="s">STIR/SHAKEN caller verification</text>
+
+  <!-- Hablo server -->
+  <rect x="380" y="520" width="840" height="420" rx="18" class="hablo"/>
+  <text x="404" y="556" class="h">Hablo server · Node 22 + TypeScript, hexagonal</text>
+  <text x="404" y="580" class="s">One Docker image on a homelab, behind its own Cloudflare Tunnel (OpenTofu)</text>
+
+  <rect x="404" y="600" width="792" height="62" rx="10" class="layer"/>
+  <text x="424" y="626" class="t" font-weight="600">Presentation</text>
+  <text x="424" y="648" class="s">signed webhooks + TwiML · relay WebSocket (signed, single-use ticket) · web API + live view (SSE)</text>
+
+  <rect x="404" y="674" width="792" height="104" rx="10" class="layer"/>
+  <text x="424" y="700" class="t" font-weight="600">Application</text>
+  <text x="424" y="724" class="s">CallDesk → one CallSession per leg: streaming, barge-in keeps what was heard, quiet turns, tools</text>
+  <text x="424" y="746" class="s">MissionDispatcher (dial, notify) · ConsultBroker (asks the caller on a second line while the callee holds)</text>
+  <text x="424" y="768" class="s">Tools: draft / confirm (explicit yes) · press_keys · wait_silently · ask_caller · report_outcome · forget_me</text>
+
+  <rect x="404" y="790" width="388" height="128" rx="10" class="layer"/>
+  <text x="424" y="816" class="t" font-weight="600">Domain</text>
+  <text x="424" y="840" class="s">Mission lifecycle and outcome</text>
+  <text x="424" y="862" class="s">Dial policy + toll-fraud guards</text>
+  <text x="424" y="884" class="s">Caller memory (verified callers only)</text>
+  <text x="424" y="906" class="s">Phrases: AI disclosure, greetings</text>
+
+  <rect x="808" y="790" width="388" height="128" rx="10" class="layer"/>
+  <text x="828" y="816" class="t" font-weight="600">Infrastructure</text>
+  <text x="828" y="840" class="s">Muse streaming client · offline rule brain</text>
+  <text x="828" y="862" class="s">SQLite: missions + sealed memory</text>
+  <text x="828" y="884" class="s">Twilio REST + SMS · simulated phone</text>
+  <text x="828" y="906" class="s">network for tests, evals and demos</text>
+
+  <!-- Muse -->
+  <rect x="1302" y="560" width="250" height="200" rx="16" class="muse"/>
+  <text x="1324" y="596" class="h">Meta Muse</text>
+  <text x="1324" y="626" class="t">The only model</text>
+  <text x="1324" y="656" class="s">Streaming chat completions</text>
+  <text x="1324" y="680" class="s">+ tool calls, minimal</text>
+  <text x="1324" y="704" class="s">reasoning for a fast first</text>
+  <text x="1324" y="728" class="s">word</text>
+
+  <!-- Web -->
+  <rect x="48" y="560" width="250" height="200" rx="16" class="box"/>
+  <text x="70" y="596" class="h">🖥️ Web app</text>
+  <text x="70" y="626" class="t">React 19, WCAG 2.2 AA</text>
+  <text x="70" y="656" class="s">Both phone lines live,</text>
+  <text x="70" y="680" class="s">side by side, + the</text>
+  <text x="70" y="704" class="s">mission card · presenter</text>
+  <text x="70" y="728" class="s">view · insights</text>
+
+  <!-- Flows -->
+  <path d="M298 260 H380" class="flow" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+  <text x="304" y="250" class="label">voice</text>
+  <path d="M1220 260 H1302" class="flow" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+  <text x="1232" y="250" class="label">voice</text>
+
+  <path d="M594 400 V520" class="flow" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+  <text x="606" y="446" class="label">One WebSocket per call leg:</text>
+  <text x="606" y="468" class="label">prompt · interrupt · dtmf →</text>
+  <text x="606" y="490" class="label">← text tokens · language · sendDigits</text>
+
+  <path d="M930 400 V520" class="flow" marker-start="url(#arrow)"/>
+  <text x="942" y="456" class="label">signed webhooks</text>
+  <text x="942" y="478" class="label">→ TwiML</text>
+  <path d="M1110 520 V400" class="flow-hablo" marker-end="url(#arrow-hablo)"/>
+  <text x="1122" y="446" class="label-hablo">REST: mission,</text>
+  <text x="1122" y="468" class="label-hablo">consult, callback,</text>
+  <text x="1122" y="490" class="label-hablo">SMS</text>
+
+  <path d="M1196 660 H1302" class="flow" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+  <text x="1204" y="650" class="label">stream</text>
+  <text x="1204" y="690" class="label">+ tools</text>
+
+  <path d="M298 660 H404" class="flow" marker-start="url(#arrow)"/>
+  <text x="312" y="650" class="label">SSE live</text>
+  <text x="312" y="690" class="label">view</text>
+</svg>

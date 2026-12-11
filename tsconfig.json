@@ -8,5 +8,10 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["playwright.config.ts", "playwright.capturas.config.ts", "e2e/**/*.ts", "e2e-capturas/**/*.ts"]
+  "include": [
+    "playwright.config.ts",
+    "playwright.screenshots.config.ts",
+    "e2e/**/*.ts",
+    "e2e-screenshots/**/*.ts"
+  ]
 }

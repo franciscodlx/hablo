@@ -8,14 +8,20 @@ line if they need something only you know**, and finally texts and calls you bac
 Built for the **Twilio Voice AI Hackathon — Track 1: The Voice AI Agent**, on **Twilio ConversationRelay**,
 powered by **Meta Muse**.
 
+**Try it:** [hablo.franciscodlx.dev](https://hablo.franciscodlx.dev) (call by typing, no phone needed) ·
+**Demo video:** _coming soon_ · [Architecture](docs/ARCHITECTURE.md) · [Submission text](docs/SUBMISSION.md)
+
+![Hablo asks the caller on a second line, in Spanish, while the English-speaking clinic holds](docs/screenshots/2-consult.png)
+
 **Who it is for:** the 280 million people who live in a language that isn't their own, older adults,
 people with speech or hearing difficulties, and anyone who dreads phone calls. Phone calls are still how
 most of the world gets things done, so they shouldn't be a barrier.
 
-> Status: **iteration 6 of 7**: intake, outbound call, phone menus, live consult, result callback + SMS,
-> a web app to try it (by typing, from the browser, or "call me") with a live view of every line, a
-> hardened production image with toll-fraud guards, memory for returning callers, and evals.
-> See [Roadmap](#roadmap).
+> Status: **feature-complete (7 of 7)**: intake, outbound call, phone menus, live consult, result callback
+>
+> - SMS, a web app to try it (by typing, from the browser, or "call me") with a live view of every line, a
+>   hardened production image with toll-fraud guards, memory for returning callers, and evals.
+>   See [Roadmap](#roadmap).
 
 ```text
 📞 Ana calls Hablo
@@ -42,6 +48,8 @@ most of the world gets things done, so they shouldn't be a barrier.
 ```
 
 ## How it works
+
+![Architecture: the caller and the callee reach Twilio ConversationRelay and Programmable Voice; the Hablo server streams Meta Muse and places every call leg](docs/architecture.png)
 
 ```mermaid
 sequenceDiagram
@@ -170,6 +178,7 @@ pnpm deploy:homelab [--sync-env] [--tunnel]  # build on the homelab, start app +
 pnpm smoke                       # checks a running server (SMOKE_URL); --mission runs a text-call mission
 pnpm twilio:setup [--apply]      # numbers + TwiML App → the deployment; reports dialing permissions
 pnpm eval [--model=muse]         # evals: outcomes, disclosure, languages, barge-in, latency (Muse costs tokens)
+pnpm screenshots                 # regenerates docs/screenshots/ (README and Devpost gallery)
 ```
 
 ## Configuration
@@ -242,7 +251,8 @@ deploy/                compose (hardened app + tunnel connector), deploy, contai
 4. ✅ **Web**: call by typing, call from the browser (Voice JS SDK), "call me", live view of every line, presenter view, Playwright + axe.
 5. ✅ **Production**: hardened image, homelab deployment behind its own Cloudflare Tunnel (OpenTofu), safe profiles, drain, toll-fraud guards, Twilio setup script, CI. (Real number: pending the account upgrade.)
 6. ✅ **Memory & insight**: remember verified returning callers (sealed, forget on request), evals for outcomes, disclosure, languages, barge-in and latency, insights page.
-7. **Submission**: demo video, architecture diagram, Devpost write-up.
+7. ✅ **Submission**: architecture diagram, screenshots (`pnpm screenshots`), Devpost write-up
+   ([docs/SUBMISSION.md](docs/SUBMISSION.md)) and video script ([docs/VIDEO.md](docs/VIDEO.md)).
 
 ## License
 
