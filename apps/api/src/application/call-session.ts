@@ -1,0 +1,290 @@
+import { type ToolCall, Transcript, type Message } from '../domain/conversation.js';
+import { type LanguageCode, matchLanguage } from '../domain/language.js';
+import { phrasesFor } from '../domain/phrases.js';
+import { type CallChannel, type Clock, type LanguageModel, type Logger } from './ports.js';
+import { type ToolBox, type ToolContext } from './tools/tool.js';
+
+export interface CallInfo {
+  readonly callSid: string;
+  readonly callerPhone: string;
+  readonly language: LanguageCode;
+  /** Already spoken by ConversationRelay (`welcomeGreeting`); kept so the model knows it was said. */
+  readonly greeting: string;
+}
+
+export interface TurnSample {
+  readonly callSid: string;
+  /** From the caller's final words to the first token sent to text-to-speech. */
+  readonly firstTokenMs: number | null;
+  readonly turnMs: number;
+  readonly toolRounds: number;
+}
+
+export interface CallSessionOptions {
+  readonly call: CallInfo;
+  readonly model: LanguageModel;
+  readonly tools: ToolBox;
+  readonly channel: CallChannel;
+  readonly clock: Clock;
+  readonly logger: Logger;
+  readonly systemPrompt: (context: { readonly language: LanguageCode; readonly now: Date }) => string;
+  readonly onTurn?: (sample: TurnSample) => void;
+  /** Waits before hanging up, so the goodbye is heard. Injected to keep tests instant. */
+  readonly wait?: (ms: number) => Promise<void>;
+  readonly maxToolRounds?: number;
+}
+
+interface RunningTurn {
+  readonly controller: AbortController;
+  readonly done: Promise<void>;
+}
+
+const DEFAULT_MAX_TOOL_ROUNDS = 4;
+/** Average text-to-speech pace, used only to let a goodbye finish before hanging up. */
+const SPOKEN_CHARS_PER_SECOND = 14;
+const MAX_GOODBYE_WAIT_MS = 6000;
+
+/**
+ * One live phone call (ADR 0002). Pure orchestration: ConversationRelay events in, speech out.
+ *
+ * - A new caller turn or a barge-in aborts the reply being generated (ADR 0004).
+ * - The transcript keeps what the caller heard: interrupted replies are cut where speech stopped.
+ * - Tool calls run between model rounds; their effects (language, hang-up) apply to the call.
+ * - Any model failure becomes a spoken apology: the caller never hears silence.
+ */
+export class CallSession {
+  private readonly transcript = new Transcript();
+  private language: LanguageCode;
+  private callerTurns = 0;
+  private digits = '';
+  private current: RunningTurn | null = null;
+  private queue: Promise<void> = Promise.resolve();
+  private latestSpeech = 0;
+  private ended = false;
+
+  constructor(private readonly options: CallSessionOptions) {
+    this.language = options.call.language;
+    this.transcript.addAssistant(options.call.greeting);
+  }
+
+  get messages(): readonly Message[] {
+    return this.transcript.messages;
+  }
+
+  get currentLanguage(): LanguageCode {
+    return this.language;
+  }
+
+  get isEnded(): boolean {
+    return this.ended;
+  }
+
+  /**
+   * The caller finished speaking (`prompt` with `last: true`). Resolves when the reply is complete.
+   * Utterances are handled in order; the reply in progress is aborted at once, and when several
+   * utterances pile up only the newest one triggers a reply (it answers all of them).
+   */
+  onCallerSpeech(text: string, detectedLanguage?: string): Promise<void> {
+    if (this.ended) return Promise.resolve();
+    this.latestSpeech += 1;
+    const sequence = this.latestSpeech;
+    this.current?.controller.abort();
+    const job = this.queue.then(() => this.handleSpeech(sequence, text, detectedLanguage));
+    this.queue = job.catch(() => undefined);
+    return job;
+  }
+
+  private async handleSpeech(sequence: number, text: string, detectedLanguage?: string): Promise<void> {
+    if (this.ended) return;
+    await this.stopCurrentTurn();
+    const words = text.trim();
+    if (words === '') return;
+    const detected = detectedLanguage === undefined ? null : matchLanguage(detectedLanguage);
+    if (detected !== null) this.language = detected;
+    this.callerTurns += 1;
+    this.transcript.addUser(words);
+    if (sequence !== this.latestSpeech) return;
+    await this.startTurn();
+  }
+
+  /** The caller spoke over Hablo. `heard` is what text-to-speech had said when it stopped. */
+  async onInterrupt(heard: string): Promise<void> {
+    const turn = this.current;
+    turn?.controller.abort();
+    await turn?.done;
+    this.transcript.markLastAssistantInterrupted(heard);
+  }
+
+  /**
+   * Keypad input: digits are collected until `#`, then handed to the model as what the caller typed.
+   * Lets anyone enter a phone number exactly, even with a noisy line or a strong accent.
+   */
+  async onDigit(digit: string): Promise<void> {
+    if (digit !== '#') {
+      if (/^[0-9*]$/u.test(digit) && this.digits.length < 20) this.digits += digit;
+      return;
+    }
+    const typed = this.digits;
+    this.digits = '';
+    if (typed === '') return;
+    await this.onCallerSpeech(`(typed on the keypad) ${typed}`);
+  }
+
+  /** The maximum call time is reached: say so and hang up. */
+  async expire(): Promise<void> {
+    if (this.ended) return;
+    this.ended = true;
+    await this.stopCurrentTurn();
+    const line = phrasesFor(this.language).timeUp;
+    this.options.channel.speak(line, { last: true, language: this.language });
+    this.transcript.addAssistant(line);
+    await this.hangUp('time-limit', line);
+  }
+
+  /** The socket closed (caller hung up or Twilio ended the session). */
+  async close(): Promise<void> {
+    this.ended = true;
+    await this.stopCurrentTurn();
+  }
+
+  private async stopCurrentTurn(): Promise<void> {
+    const turn = this.current;
+    if (turn === null) return;
+    turn.controller.abort();
+    await turn.done;
+  }
+
+  private startTurn(): Promise<void> {
+    const controller = new AbortController();
+    const done = this.runTurn(controller.signal).finally(() => {
+      if (this.current?.controller === controller) this.current = null;
+    });
+    this.current = { controller, done };
+    return done;
+  }
+
+  private async runTurn(signal: AbortSignal): Promise<void> {
+    const { clock, channel, tools, logger } = this.options;
+    const started = clock.monotonicMs();
+    const maxRounds = this.options.maxToolRounds ?? DEFAULT_MAX_TOOL_ROUNDS;
+    let firstTokenMs: number | null = null;
+    let spoken = '';
+    let rounds = 0;
+    let endReason: string | null = null;
+
+    let closed = false;
+    const closeReply = (): void => {
+      if (closed) return;
+      closed = true;
+      channel.speak('', { last: true, language: this.language });
+    };
+    const say = (token: string): void => {
+      if (token === '') return;
+      firstTokenMs ??= clock.monotonicMs() - started;
+      spoken += token;
+      channel.speak(token, { last: false, language: this.language });
+    };
+
+    try {
+      for (; rounds < maxRounds; rounds += 1) {
+        const calls = await this.modelRound(signal, say);
+        if (signal.aborted) return;
+        if (calls.length === 0) break;
+        for (const call of calls) {
+          const outcome = await tools.run(call, this.toolContext());
+          this.transcript.addToolResult(call.id, call.name, outcome.content);
+          const language = outcome.effects?.switchLanguage;
+          if (language !== undefined && language !== this.language) {
+            this.language = language;
+            channel.switchLanguage(language);
+          }
+          endReason ??= outcome.effects?.endCall ?? null;
+        }
+        if (isAborted(signal)) return;
+      }
+      if (spoken.trim() === '') {
+        const line = phrasesFor(this.language).didNotCatch;
+        say(line);
+        this.transcript.addAssistant(line);
+      }
+      closeReply();
+    } catch (error) {
+      if (signal.aborted) return;
+      logger.error({ callSid: this.options.call.callSid, err: describe(error) }, 'turn failed');
+      const line = phrasesFor(this.language).technicalProblem;
+      channel.speak(line, { last: true, language: this.language });
+      closed = true;
+      this.transcript.addAssistant(line);
+      return;
+    } finally {
+      // An aborted reply is still closed, or ConversationRelay would glue the next reply onto it.
+      if (spoken !== '') closeReply();
+      if (!signal.aborted) {
+        this.options.onTurn?.({
+          callSid: this.options.call.callSid,
+          firstTokenMs,
+          turnMs: clock.monotonicMs() - started,
+          toolRounds: rounds,
+        });
+      }
+    }
+    if (endReason !== null) await this.hangUp(endReason, spoken);
+  }
+
+  /** One streamed model reply. Whatever was spoken is recorded, even if the round is aborted. */
+  private async modelRound(signal: AbortSignal, say: (token: string) => void): Promise<ToolCall[]> {
+    const { model, tools, clock } = this.options;
+    let text = '';
+    const calls: ToolCall[] = [];
+    try {
+      const stream = model.respond(
+        {
+          system: this.options.systemPrompt({ language: this.language, now: clock.now() }),
+          messages: this.transcript.messages,
+          tools: tools.specs,
+        },
+        signal,
+      );
+      for await (const event of stream) {
+        if (signal.aborted) break;
+        if (event.type === 'text') {
+          text += event.delta;
+          say(event.delta);
+        } else {
+          calls.push(event.call);
+        }
+      }
+    } finally {
+      // Unexecuted tool calls are dropped on abort: the history must never hold a call without its result.
+      const kept = signal.aborted ? [] : calls;
+      if (text !== '' || kept.length > 0) this.transcript.addAssistant(text, kept);
+    }
+    return signal.aborted ? [] : calls;
+  }
+
+  private async hangUp(reason: string, lastLine: string): Promise<void> {
+    this.ended = true;
+    const wait =
+      this.options.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    await wait(Math.min((lastLine.length / SPOKEN_CHARS_PER_SECOND) * 1000, MAX_GOODBYE_WAIT_MS));
+    this.options.channel.end({ reason });
+  }
+
+  private toolContext(): ToolContext {
+    return {
+      callSid: this.options.call.callSid,
+      callerPhone: this.options.call.callerPhone,
+      language: this.language,
+      callerTurns: this.callerTurns,
+    };
+  }
+}
+
+/** Reads the signal without TypeScript's narrowing: it can flip during any `await`. */
+function isAborted(signal: AbortSignal): boolean {
+  return signal.aborted;
+}
+
+function describe(error: unknown): string {
+  return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+}

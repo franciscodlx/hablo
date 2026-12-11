@@ -1,0 +1,159 @@
+import { type IncomingMessage, type Server } from 'node:http';
+import { type Duplex } from 'node:stream';
+
+import express, { type Express, type NextFunction, type Request, type Response } from 'express';
+import helmet from 'helmet';
+import { WebSocketServer } from 'ws';
+
+import { type CallDesk } from '../application/call-desk.js';
+import { type Logger } from '../application/ports.js';
+import { type LatencySummary } from '../domain/latency.js';
+import { maskPhone } from '../domain/phone.js';
+import { handleRelayConnection, type RelayConnectionSettings } from './relay/relay-connection.js';
+import { isValidTwilioSignature } from './twilio/signature.js';
+import { answerTwiml, hangupTwiml, type RelayTwimlSettings } from './twilio/twiml.js';
+
+export interface HttpSettings {
+  /** Public https origin Twilio reaches, without trailing slash. */
+  readonly publicBaseUrl: string;
+  readonly authToken: string;
+  /** `off` only for local development: every Twilio request must be signed in production (ADR 0006). */
+  readonly signature: 'enforce' | 'off';
+  readonly relay: RelayConnectionSettings & Pick<RelayTwimlSettings, 'ttsProvider' | 'voice'>;
+}
+
+export interface HttpDependencies {
+  readonly desk: CallDesk;
+  readonly latency: () => LatencySummary;
+  readonly logger: Logger;
+  readonly settings: HttpSettings;
+}
+
+export const RELAY_PATH = '/relay';
+export const VOICE_PATH = '/twilio/voice';
+export const VOICE_ENDED_PATH = '/twilio/voice/ended';
+
+export function relayUrl(publicBaseUrl: string): string {
+  return `${publicBaseUrl.replace(/^http/u, 'ws')}${RELAY_PATH}`;
+}
+
+export function createHttpApp(deps: HttpDependencies): Express {
+  const { desk, logger, settings } = deps;
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', 'loopback');
+  app.use(helmet());
+  app.use(express.urlencoded({ extended: false, limit: '32kb' }));
+
+  /** Rejects webhook requests that Twilio did not sign with this account's auth token. */
+  const twilioOnly = (req: Request, res: Response, next: NextFunction): void => {
+    if (settings.signature === 'off') {
+      next();
+      return;
+    }
+    const valid = isValidTwilioSignature({
+      authToken: settings.authToken,
+      signature: req.header('x-twilio-signature'),
+      urls: [`${settings.publicBaseUrl}${req.originalUrl}`],
+      params: formParams(req.body),
+    });
+    if (!valid) {
+      logger.warn({ path: req.path }, 'rejected unsigned Twilio request');
+      res.status(403).type('text/plain').send('Invalid Twilio signature');
+      return;
+    }
+    next();
+  };
+
+  app.get('/healthz', (_req, res) => {
+    res.json({ status: 'ok', activeCalls: desk.activeCalls });
+  });
+
+  app.get('/api/stats', (_req, res) => {
+    res.json({ activeCalls: desk.activeCalls, latency: deps.latency() });
+  });
+
+  app.post(VOICE_PATH, twilioOnly, (req, res) => {
+    const params = formParams(req.body);
+    const callSid = params['CallSid'] ?? '';
+    const from = params['From'] ?? '';
+    if (callSid === '') {
+      res.status(400).type('text/plain').send('CallSid is required');
+      return;
+    }
+    const plan = desk.answer({ callSid, from });
+    logger.info(
+      { callSid, from: maskPhone(from), plan: plan.kind, language: plan.language },
+      'incoming call',
+    );
+    res.type('text/xml').send(
+      answerTwiml(plan, {
+        relayUrl: relayUrl(settings.publicBaseUrl),
+        actionUrl: `${settings.publicBaseUrl}${VOICE_ENDED_PATH}`,
+        transcriptionLanguage: settings.relay.transcriptionLanguage,
+        ttsProvider: settings.relay.ttsProvider,
+        voice: settings.relay.voice,
+      }),
+    );
+  });
+
+  app.post(VOICE_ENDED_PATH, twilioOnly, (req, res) => {
+    const params = formParams(req.body);
+    logger.info(
+      {
+        callSid: params['CallSid'],
+        sessionStatus: params['SessionStatus'],
+        handoff: params['HandoffData'],
+        errorCode: params['ErrorCode'],
+      },
+      'relay session ended',
+    );
+    res.type('text/xml').send(hangupTwiml());
+  });
+
+  return app;
+}
+
+/**
+ * Accepts ConversationRelay WebSockets on `/relay`. The handshake must carry a valid
+ * `X-Twilio-Signature` (over the wss URL, no parameters) unless signatures are off; the session is then
+ * bound to its call by the single-use ticket (ADR 0006).
+ */
+export function attachRelay(server: Server, deps: HttpDependencies): WebSocketServer {
+  const { settings, logger } = deps;
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+  const wssUrl = relayUrl(settings.publicBaseUrl);
+  const candidates = [wssUrl, wssUrl.replace(/^ws/u, 'http')];
+
+  server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    const path = new URL(req.url ?? '/', 'http://localhost').pathname;
+    if (path !== RELAY_PATH) {
+      reject(socket, 404, 'Not Found');
+      return;
+    }
+    if (settings.signature === 'enforce') {
+      const header = req.headers['x-twilio-signature'];
+      const signature = Array.isArray(header) ? header[0] : header;
+      if (!isValidTwilioSignature({ authToken: settings.authToken, signature, urls: candidates })) {
+        logger.warn({}, 'rejected unsigned relay handshake');
+        reject(socket, 403, 'Forbidden');
+        return;
+      }
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      handleRelayConnection(ws, { desk: deps.desk, logger, settings: settings.relay });
+    });
+  });
+  return wss;
+}
+
+function reject(socket: Duplex, status: number, text: string): void {
+  socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+}
+
+function formParams(body: unknown): Record<string, string> {
+  if (typeof body !== 'object' || body === null) return {};
+  const params: Record<string, string> = {};
+  for (const [name, value] of Object.entries(body)) if (typeof value === 'string') params[name] = value;
+  return params;
+}

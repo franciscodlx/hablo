@@ -1,0 +1,38 @@
+{
+  "name": "hablo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Hablo: tell it what you need in your language, and it makes the phone call for you. A Twilio ConversationRelay voice agent powered by Meta Muse.",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@12.4.2",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "prepare": "husky || true",
+    "dev": "pnpm --filter @hablo/api dev",
+    "build": "pnpm --filter @hablo/api build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm -r lint",
+    "test": "pnpm -r test",
+    "test:coverage": "pnpm --filter @hablo/api test:coverage",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test",
+    "call": "pnpm --filter @hablo/api call",
+    "demo": "pnpm --filter @hablo/api demo"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "21.3.0",
+    "@commitlint/config-conventional": "21.3.0",
+    "@types/node": "22.20.7",
+    "husky": "9.1.7",
+    "lint-staged": "17.7.0",
+    "prettier": "3.10.1",
+    "typescript": "6.0.3"
+  },
+  "lint-staged": {
+    "*.{ts,tsx,js,mjs,json,md,yml,yaml,css,html}": "prettier --write"
+  }
+}

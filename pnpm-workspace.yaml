@@ -1,0 +1,7 @@
+packages:
+  - apps/*
+
+# Only known native binaries may run install scripts.
+allowBuilds:
+  better-sqlite3: true
+  esbuild: true

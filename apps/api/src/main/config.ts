@@ -1,0 +1,73 @@
+import { z } from 'zod';
+
+/** Empty variables count as absent (`MUSE_API_KEY=` in a copied .env). */
+const optional = z
+  .string()
+  .optional()
+  .transform((value) => (value === undefined || value.trim() === '' ? undefined : value.trim()));
+
+const schema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().min(1).max(65535).default(7310),
+  PUBLIC_BASE_URL: z.url().default('http://localhost:7310'),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  DATABASE_PATH: z.string().min(1).default('.data/hablo.db'),
+
+  TWILIO_ACCOUNT_SID: optional,
+  TWILIO_AUTH_TOKEN: optional,
+  TWILIO_PHONE_NUMBER: optional,
+  TWILIO_SIGNATURE: z.enum(['enforce', 'off']).default('enforce'),
+  TRANSCRIPTION_LANGUAGE: z.enum(['multi', 'fixed']).default('multi'),
+  TTS_PROVIDER: optional,
+  TTS_VOICE: optional,
+
+  MAX_CONCURRENT_CALLS: z.coerce.number().int().min(1).max(100).default(5),
+  MAX_CALL_SECONDS: z.coerce.number().int().min(30).max(3600).default(600),
+
+  LLM_PROVIDER: z.enum(['auto', 'muse', 'rules']).default('auto'),
+  MUSE_API_KEY: optional,
+  MUSE_BASE_URL: z.url().default('https://api.meta.ai/v1'),
+  MUSE_MODEL: z.string().min(1).default('muse-spark-1.3'),
+  MUSE_REASONING_EFFORT: z.enum(['minimal', 'low', 'medium', 'high']).default('minimal'),
+  MUSE_MAX_COMPLETION_TOKENS: z.coerce.number().int().min(50).max(4000).default(400),
+});
+
+export type Config = z.infer<typeof schema> & { readonly llm: 'muse' | 'rules' };
+
+export class ConfigError extends Error {
+  constructor(readonly problems: readonly string[]) {
+    super(`Invalid configuration:\n- ${problems.join('\n- ')}`);
+    this.name = 'ConfigError';
+  }
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const parsed = schema.safeParse(env);
+  if (!parsed.success) {
+    throw new ConfigError(parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`));
+  }
+  const config = parsed.data;
+  const llm =
+    config.LLM_PROVIDER === 'auto'
+      ? config.MUSE_API_KEY === undefined
+        ? 'rules'
+        : 'muse'
+      : config.LLM_PROVIDER;
+
+  const problems: string[] = [];
+  if (llm === 'muse' && config.MUSE_API_KEY === undefined)
+    problems.push('LLM_PROVIDER=muse needs MUSE_API_KEY');
+  if (config.TWILIO_SIGNATURE === 'enforce' && config.TWILIO_AUTH_TOKEN === undefined)
+    problems.push(
+      'TWILIO_SIGNATURE=enforce needs TWILIO_AUTH_TOKEN (or set TWILIO_SIGNATURE=off for local development)',
+    );
+  if (config.NODE_ENV === 'production') {
+    if (config.TWILIO_SIGNATURE !== 'enforce') problems.push('production requires TWILIO_SIGNATURE=enforce');
+    if (llm !== 'muse') problems.push('production requires Muse (MUSE_API_KEY)');
+    if (!config.PUBLIC_BASE_URL.startsWith('https://'))
+      problems.push('production requires an https PUBLIC_BASE_URL');
+  }
+  if (problems.length > 0) throw new ConfigError(problems);
+
+  return { ...config, PUBLIC_BASE_URL: config.PUBLIC_BASE_URL.replace(/\/+$/u, ''), llm };
+}

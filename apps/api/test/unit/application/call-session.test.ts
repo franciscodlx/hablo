@@ -1,0 +1,225 @@
+import { describe, expect, it } from 'vitest';
+
+import { CallSession, type TurnSample } from '../../../src/application/call-session.js';
+import { silentLogger } from '../../../src/application/ports.js';
+import { type Tool, ToolBox } from '../../../src/application/tools/tool.js';
+import { INTERRUPTED_MARKER } from '../../../src/domain/conversation.js';
+import { type LanguageCode } from '../../../src/domain/language.js';
+import { phrasesFor } from '../../../src/domain/phrases.js';
+import { FixedClock, instant, RecordingChannel, ScriptedModel, text, tool } from '../../support/fakes.js';
+
+function session(model: ScriptedModel, tools: readonly Tool[] = [], language: LanguageCode = 'en-US') {
+  const channel = new RecordingChannel();
+  const samples: TurnSample[] = [];
+  const call = new CallSession({
+    call: { callSid: 'CA1', callerPhone: '+525512345678', language, greeting: 'Hi, I am Hablo.' },
+    model,
+    tools: new ToolBox(tools),
+    channel,
+    clock: new FixedClock(),
+    logger: silentLogger,
+    systemPrompt: ({ language: current }) => `prompt in ${current}`,
+    onTurn: (sample) => samples.push(sample),
+    wait: instant,
+  });
+  return { call, channel, samples };
+}
+
+const echoTool = (name: string): Tool => ({
+  spec: { name, description: name, inputSchema: { type: 'object' } },
+  run: (args) => Promise.resolve({ content: `${name} ok ${JSON.stringify(args)}` }),
+});
+
+describe('CallSession', () => {
+  it('starts with the greeting already in the transcript', () => {
+    const { call } = session(new ScriptedModel([]));
+    expect(call.messages).toEqual([{ role: 'assistant', text: 'Hi, I am Hablo.', toolCalls: [] }]);
+  });
+
+  it('streams the reply token by token and closes it with last', async () => {
+    const { call, channel, samples } = session(
+      new ScriptedModel([[text('Sure, '), text('who should I call?')]]),
+    );
+    await call.onCallerSpeech('I need a call made', 'en-US');
+    expect(channel.spoken).toEqual([
+      { token: 'Sure, ', last: false, language: 'en-US' },
+      { token: 'who should I call?', last: false, language: 'en-US' },
+      { token: '', last: true, language: 'en-US' },
+    ]);
+    expect(call.messages.at(-1)).toEqual({
+      role: 'assistant',
+      text: 'Sure, who should I call?',
+      toolCalls: [],
+    });
+    expect(samples).toEqual([{ callSid: 'CA1', firstTokenMs: 10, turnMs: 20, toolRounds: 0 }]);
+  });
+
+  it('follows the language the caller speaks', async () => {
+    const model = new ScriptedModel([[text('Claro.')]]);
+    const { call, channel } = session(model);
+    await call.onCallerSpeech('Necesito ayuda', 'es-ES');
+    expect(call.currentLanguage).toBe('es-MX');
+    expect(model.requests[0]?.system).toBe('prompt in es-MX');
+    expect(channel.spoken[0]?.language).toBe('es-MX');
+  });
+
+  it('ignores empty utterances and unknown languages', async () => {
+    const model = new ScriptedModel([[text('Okay.')]]);
+    const { call, channel } = session(model);
+    await call.onCallerSpeech('   ');
+    expect(channel.spoken).toHaveLength(0);
+    await call.onCallerSpeech('hello', 'ja-JP');
+    expect(call.currentLanguage).toBe('en-US');
+  });
+
+  it('runs tools between model rounds and feeds back their results', async () => {
+    const model = new ScriptedModel([
+      [text('One moment. '), tool('lookup', { q: 'clinic' })],
+      [text('Found it.')],
+    ]);
+    const { call, channel } = session(model, [echoTool('lookup')]);
+    await call.onCallerSpeech('find the clinic');
+    expect(channel.replies).toEqual(['One moment. Found it.']);
+    expect(call.messages.slice(-3)).toEqual([
+      {
+        role: 'assistant',
+        text: 'One moment. ',
+        toolCalls: [{ id: 'call-lookup', name: 'lookup', arguments: { q: 'clinic' } }],
+      },
+      { role: 'tool', callId: 'call-lookup', name: 'lookup', content: 'lookup ok {"q":"clinic"}' },
+      { role: 'assistant', text: 'Found it.', toolCalls: [] },
+    ]);
+    expect(model.requests[1]?.tools).toEqual([
+      { name: 'lookup', description: 'lookup', inputSchema: { type: 'object' } },
+    ]);
+  });
+
+  it('turns unknown tools into a recoverable result', async () => {
+    const model = new ScriptedModel([[tool('nope')], [text('Let me try again.')]]);
+    const { call } = session(model);
+    await call.onCallerSpeech('go');
+    expect(call.messages).toContainEqual({
+      role: 'tool',
+      callId: 'call-nope',
+      name: 'nope',
+      content: 'Error: there is no tool named nope.',
+    });
+  });
+
+  it('applies tool effects: language switch and hang-up after the goodbye', async () => {
+    const switcher: Tool = {
+      spec: { name: 'set_language', description: '', inputSchema: {} },
+      run: () => Promise.resolve({ content: 'ok', effects: { switchLanguage: 'fr-FR' } }),
+    };
+    const ender: Tool = {
+      spec: { name: 'end_call', description: '', inputSchema: {} },
+      run: () => Promise.resolve({ content: 'ok', effects: { endCall: 'completed' } }),
+    };
+    const model = new ScriptedModel([[tool('set_language')], [text('Au revoir.'), tool('end_call')], []]);
+    const { call, channel } = session(model, [switcher, ender]);
+    await call.onCallerSpeech('Parlez français et au revoir');
+    expect(channel.languages).toEqual(['fr-FR']);
+    expect(channel.spoken.at(-1)).toEqual({ token: '', last: true, language: 'fr-FR' });
+    expect(channel.ends).toEqual([{ reason: 'completed' }]);
+    expect(call.isEnded).toBe(true);
+    await call.onCallerSpeech('still there?');
+    expect(model.requests).toHaveLength(3);
+  });
+
+  it('stops after the maximum tool rounds and still answers', async () => {
+    const loop = Array.from({ length: 4 }, (_, i) => [tool('lookup', {}, `c${i}`)]);
+    const { call, channel } = session(new ScriptedModel(loop), [echoTool('lookup')]);
+    await call.onCallerSpeech('loop forever');
+    expect(channel.replies).toEqual([phrasesFor('en-US').didNotCatch]);
+  });
+
+  it('apologizes out loud when the model fails', async () => {
+    const { call, channel } = session(new ScriptedModel([[text('Let me '), 'fail']]));
+    await call.onCallerSpeech('hello');
+    expect(channel.replies).toEqual([`Let me ${phrasesFor('en-US').technicalProblem}`]);
+    expect(call.messages.at(-1)).toMatchObject({
+      role: 'assistant',
+      text: phrasesFor('en-US').technicalProblem,
+    });
+  });
+
+  it('on barge-in aborts the reply and keeps only what the caller heard', async () => {
+    const model = new ScriptedModel([
+      [text('Your appointment is on Tuesday '), 'wait', text('at four.')],
+      [text('Sure.')],
+    ]);
+    const { call, channel, samples } = session(model);
+    const turn = call.onCallerSpeech('When is it?');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await call.onInterrupt('Your appointment');
+    await turn;
+    expect(call.messages.at(-1)).toEqual({
+      role: 'assistant',
+      text: `Your appointment ${INTERRUPTED_MARKER}`,
+      toolCalls: [],
+      interrupted: true,
+    });
+    expect(channel.spoken.some((piece) => piece.token === 'at four.')).toBe(false);
+    expect(samples).toHaveLength(0);
+    await call.onCallerSpeech('Wait, which day?');
+    expect(model.requests[1]?.messages.at(-2)).toMatchObject({ interrupted: true });
+  });
+
+  it('cuts a finished reply that was still being spoken', async () => {
+    const { call } = session(new ScriptedModel([[text('Book it for Monday morning please.')]]));
+    await call.onCallerSpeech('ok');
+    await call.onInterrupt('Book it for');
+    expect(call.messages.at(-1)).toMatchObject({ text: `Book it for ${INTERRUPTED_MARKER}` });
+  });
+
+  it('a new utterance aborts the reply in progress; piled-up utterances get one answer', async () => {
+    const model = new ScriptedModel([[text('Let me think '), 'wait'], [text('Got both.')]]);
+    const { call, channel } = session(model);
+    const first = call.onCallerSpeech('Call the clinic');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const second = call.onCallerSpeech('the one on Main Street');
+    const third = call.onCallerSpeech('tomorrow morning');
+    await Promise.all([first, second, third]);
+    expect(model.requests).toHaveLength(2);
+    expect(model.requests[1]?.messages.slice(-3)).toEqual([
+      { role: 'assistant', text: 'Let me think ', toolCalls: [] },
+      { role: 'user', text: 'the one on Main Street' },
+      { role: 'user', text: 'tomorrow morning' },
+    ]);
+    expect(channel.replies.at(-1)).toBe('Got both.');
+  });
+
+  it('collects keypad digits until # and passes them as typed input', async () => {
+    const model = new ScriptedModel([[text('Thanks.')]]);
+    const { call } = session(model);
+    for (const digit of '+1415') await call.onDigit(digit);
+    await call.onDigit('#');
+    expect(call.messages.at(-2)).toEqual({ role: 'user', text: '(typed on the keypad) 1415' });
+    await call.onDigit('#');
+    expect(model.requests).toHaveLength(1);
+  });
+
+  it('says goodbye and hangs up when the call time is up', async () => {
+    const model = new ScriptedModel([[text('Thinking '), 'wait']]);
+    const { call, channel } = session(model, [], 'es-MX');
+    const turn = call.onCallerSpeech('hola');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await call.expire();
+    await turn;
+    expect(channel.replies.at(-1)).toBe(phrasesFor('es-MX').timeUp);
+    expect(channel.ends).toEqual([{ reason: 'time-limit' }]);
+    await call.expire();
+    expect(channel.ends).toHaveLength(1);
+  });
+
+  it('stops everything when the caller hangs up', async () => {
+    const model = new ScriptedModel([[text('Hold on '), 'wait', text('never')]]);
+    const { call, channel } = session(model);
+    const turn = call.onCallerSpeech('hello');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await call.close();
+    await turn;
+    expect(call.isEnded).toBe(true);
+    expect(channel.spoken.map((piece) => piece.token)).toEqual(['Hold on ', '']);
+  });
+});

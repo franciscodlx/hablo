@@ -1,0 +1,16 @@
+# CLAUDE.md — Hablo
+
+Twilio Voice AI Hackathon (Track 1). Voice agent on **Twilio ConversationRelay** + **Meta Muse** (the only
+model: do not propose other LLMs). Caller tells Hablo which phone call to make for them; Hablo builds a
+confirmed _mission_, and (from iteration 2) makes the outbound call in the target's language.
+
+- Submission materials must be in **English**: README, ADRs, code, commits. Chat with the owner in Spanish.
+- Built **by iterations** (roadmap in README). At the end of each one: `pnpm check` green, give the owner a
+  ready commit message; the owner commits (no auto-commits).
+- Commands: `pnpm check` (typecheck, lint, prettier, tests) · `pnpm test:coverage` · `pnpm demo` ·
+  `pnpm dev` + `pnpm call` (Twilio simulator, ADR 0008).
+- Layers (ESLint-enforced): domain ← application ← presentation/infrastructure ← main. `CallSession`
+  never imports Twilio or WebSocket code.
+- Port 7310 (API). Secrets only in `.env` (gitignored): never print their values.
+- ConversationRelay protocol reference: https://www.twilio.com/docs/voice/conversationrelay/websocket-messages
+- better-sqlite3 pinned to 12.4.1 (13.x crashes on Node 22.12).

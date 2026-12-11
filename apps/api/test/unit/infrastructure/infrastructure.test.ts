@@ -1,0 +1,277 @@
+import { describe, expect, it } from 'vitest';
+
+import { type LlmEvent, type LlmRequest } from '../../../src/application/ports.js';
+import { draftMission, confirmMission } from '../../../src/domain/mission.js';
+import { MuseError, MuseLanguageModel } from '../../../src/infrastructure/llm/muse-language-model.js';
+import { RuleLanguageModel } from '../../../src/infrastructure/llm/rule-language-model.js';
+import { serverSentEvents } from '../../../src/infrastructure/llm/server-sent-events.js';
+import { SqliteMissionRepository } from '../../../src/infrastructure/persistence/sqlite-mission-repository.js';
+import { MemoryTicketStore, randomIds, systemClock } from '../../../src/infrastructure/system.js';
+
+function stream(chunks: string[]): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+      controller.close();
+    },
+  });
+}
+
+async function collect<T>(iterable: AsyncIterable<T>): Promise<T[]> {
+  const items: T[] = [];
+  for await (const item of iterable) items.push(item);
+  return items;
+}
+
+describe('serverSentEvents', () => {
+  it('yields data payloads across chunk boundaries, CRLF and multi-line data', async () => {
+    const events = await collect(
+      serverSentEvents(
+        stream([': comment\n', 'data: {"a"', ':1}\r\n\r\n', 'data: one\ndata: two\n\n', 'data: tail']),
+      ),
+    );
+    expect(events).toEqual(['{"a":1}', 'one\ntwo', 'tail']);
+  });
+});
+
+describe('MuseLanguageModel', () => {
+  const request: LlmRequest = {
+    system: 'be brief',
+    messages: [
+      { role: 'user', text: 'call the clinic' },
+      {
+        role: 'assistant',
+        text: '',
+        toolCalls: [{ id: 't1', name: 'draft_mission', arguments: { goal: 'x' } }],
+      },
+      { role: 'tool', callId: 't1', name: 'draft_mission', content: 'saved' },
+    ],
+    tools: [{ name: 'draft_mission', description: 'draft', inputSchema: { type: 'object' } }],
+  };
+
+  const sse = (...payloads: unknown[]): string =>
+    payloads
+      .map((payload) => `data: ${typeof payload === 'string' ? payload : JSON.stringify(payload)}\n\n`)
+      .join('');
+
+  it('streams text deltas, then assembled tool calls, and sends a voice-friendly request', async () => {
+    let sent: { url: string; init: RequestInit } | null = null;
+    const fakeFetch = ((url: string, init: RequestInit) => {
+      sent = { url, init };
+      return Promise.resolve(
+        new Response(
+          stream([
+            sse(
+              { choices: [{ delta: { content: 'One ' } }] },
+              { choices: [{ delta: { content: 'moment.' } }] },
+              {
+                choices: [
+                  {
+                    delta: {
+                      tool_calls: [{ index: 0, id: 'c1', function: { name: 'end_', arguments: '{"rea' } }],
+                    },
+                  },
+                ],
+              },
+              {
+                choices: [
+                  {
+                    delta: {
+                      tool_calls: [{ index: 0, function: { name: 'call', arguments: 'son":"done"}' } }],
+                    },
+                  },
+                ],
+              },
+              {
+                choices: [
+                  {
+                    delta: {
+                      tool_calls: [{ index: 1, function: { name: 'set_language', arguments: 'oops' } }],
+                    },
+                  },
+                ],
+              },
+              'not json',
+              { choices: [] },
+              '[DONE]',
+            ),
+          ]),
+          { status: 200 },
+        ),
+      );
+    }) as unknown as typeof fetch;
+    const model = new MuseLanguageModel(
+      {
+        baseUrl: 'https://api.meta.ai/v1/',
+        apiKey: 'key',
+        model: 'muse-spark-1.3',
+        reasoningEffort: 'minimal',
+        maxCompletionTokens: 300,
+      },
+      fakeFetch,
+    );
+    const events: LlmEvent[] = await collect(model.respond(request, new AbortController().signal));
+    expect(events).toEqual([
+      { type: 'text', delta: 'One ' },
+      { type: 'text', delta: 'moment.' },
+      { type: 'tool-call', call: { id: 'c1', name: 'end_call', arguments: { reason: 'done' } } },
+      { type: 'tool-call', call: { id: 'call-1', name: 'set_language', arguments: {} } },
+    ]);
+    expect(sent!.url).toBe('https://api.meta.ai/v1/chat/completions');
+    const body = JSON.parse(sent!.init.body as string);
+    expect(body).toMatchObject({
+      model: 'muse-spark-1.3',
+      stream: true,
+      reasoning_effort: 'minimal',
+      max_completion_tokens: 300,
+    });
+    expect(body.tool_choice).toBeUndefined();
+    expect(body.messages).toEqual([
+      { role: 'system', content: 'be brief' },
+      { role: 'user', content: 'call the clinic' },
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [
+          { id: 't1', type: 'function', function: { name: 'draft_mission', arguments: '{"goal":"x"}' } },
+        ],
+      },
+      { role: 'tool', tool_call_id: 't1', content: 'saved' },
+    ]);
+    expect(body.tools[0].function.name).toBe('draft_mission');
+  });
+
+  it('omits tools when there are none and raises provider errors', async () => {
+    let body: Record<string, unknown> = {};
+    const fakeFetch = ((_url: string, init: RequestInit) => {
+      body = JSON.parse(init.body as string) as Record<string, unknown>;
+      return Promise.resolve(new Response('rate limited', { status: 429 }));
+    }) as unknown as typeof fetch;
+    const model = new MuseLanguageModel(
+      { baseUrl: 'https://x', apiKey: 'k', model: 'm', reasoningEffort: 'low', maxCompletionTokens: 100 },
+      fakeFetch,
+    );
+    await expect(
+      collect(model.respond({ ...request, tools: [] }, new AbortController().signal)),
+    ).rejects.toThrow(new MuseError(429, 'rate limited'));
+    expect(body['tools']).toBeUndefined();
+  });
+});
+
+describe('RuleLanguageModel', () => {
+  const model = new RuleLanguageModel();
+  const reply = (system: string, messages: LlmRequest['messages']) =>
+    collect(model.respond({ system, messages, tools: [] }, new AbortController().signal));
+
+  it('asks for what is missing, in the caller language', async () => {
+    const events = await reply('the caller is speaking Spanish', [{ role: 'user', text: 'hola' }]);
+    expect(events.map((event) => (event.type === 'text' ? event.delta : '')).join('')).toMatch(
+      /^¿A quién llamo/u,
+    );
+  });
+
+  it('drafts from a name and number, confirms on yes, ends on no', async () => {
+    const draft = await reply('English', [
+      { role: 'user', text: 'Please call Dr. Lee at +1 415 555 0134, they speak Spanish' },
+    ]);
+    expect(draft[0]).toMatchObject({
+      type: 'tool-call',
+      call: {
+        name: 'draft_mission',
+        arguments: { targetName: 'Dr. Lee', targetPhone: '+1 415 555 0134', targetLanguage: 'es-MX' },
+      },
+    });
+    const drafted = {
+      role: 'tool' as const,
+      callId: 'x',
+      name: 'draft_mission',
+      content: 'Draft saved.\nCall: Dr. Lee at +1',
+    };
+    const confirm = await reply('English', [drafted, { role: 'user', text: 'Yes please' }]);
+    expect(confirm[0]).toMatchObject({ type: 'tool-call', call: { name: 'confirm_mission' } });
+    const confirmed = { role: 'tool' as const, callId: 'y', name: 'confirm_mission', content: 'Confirmed' };
+    const end = await reply('English', [drafted, confirmed, { role: 'user', text: "No, that's all" }]);
+    expect(end[0]).toMatchObject({ type: 'tool-call', call: { name: 'end_call' } });
+  });
+
+  it('reacts to each tool result', async () => {
+    const after = async (name: string, content = 'ok') =>
+      (await reply('English', [{ role: 'tool', callId: 'c', name, content }]))
+        .map((event) => (event.type === 'text' ? event.delta : ''))
+        .join('');
+    expect(await after('draft_mission', 'Call: Mark at +1')).toBe(
+      "Got it. I'll call Mark for you. Shall I make the call?",
+    );
+    expect(await after('confirm_mission')).toMatch(/^Done/u);
+    expect(await after('end_call')).toBe('Goodbye!');
+    expect(await after('set_language')).toBe('Okay.');
+    expect(await after('draft_mission', 'Error: bad number')).toMatch(/country code/u);
+  });
+
+  it('stops streaming when aborted', async () => {
+    const slow = new RuleLanguageModel(5);
+    const controller = new AbortController();
+    const events: LlmEvent[] = [];
+    for await (const event of slow.respond(
+      { system: '', messages: [{ role: 'user', text: 'hi' }], tools: [] },
+      controller.signal,
+    )) {
+      events.push(event);
+      controller.abort();
+    }
+    expect(events).toHaveLength(1);
+  });
+});
+
+describe('SqliteMissionRepository', () => {
+  it('saves, updates and finds missions', async () => {
+    const repository = new SqliteMissionRepository(':memory:');
+    const draft = draftMission({
+      id: 'ms_1',
+      callSid: 'CA1',
+      requesterPhone: '+525512345678',
+      requesterLanguage: 'es-MX',
+      draft: {
+        targetName: 'Lee',
+        targetPhone: '+14155550134',
+        targetLanguage: 'en-US',
+        goal: 'Book a visit',
+        facts: [],
+        limits: [],
+      },
+      now: new Date('2026-12-10T18:00:00Z'),
+    });
+    await repository.save(draft);
+    await repository.save(confirmMission(draft, new Date('2026-12-10T18:01:00Z')));
+    expect(await repository.findById('ms_1')).toMatchObject({ status: 'confirmed' });
+    expect(await repository.findByCallSid('CA1')).toMatchObject({ id: 'ms_1' });
+    expect(await repository.findByCallSid('CA2')).toBeNull();
+    expect(await repository.findById('nope')).toBeNull();
+    expect(await repository.recent(5)).toHaveLength(1);
+    repository.close();
+  });
+});
+
+describe('system adapters', () => {
+  it('issues single-use tickets bound to one call that expire', () => {
+    let now = 1000;
+    const store = new MemoryTicketStore(100, () => now);
+    const ticket = store.issue('CA1');
+    expect(store.redeem(ticket, 'CA2')).toBe(false);
+    const second = store.issue('CA1');
+    expect(store.redeem(second, 'CA1')).toBe(true);
+    expect(store.redeem(second, 'CA1')).toBe(false);
+    const late = store.issue('CA1');
+    now += 101;
+    expect(store.redeem(late, 'CA1')).toBe(false);
+    store.issue('CA3');
+    expect(store.redeem('unknown', 'CA3')).toBe(false);
+  });
+
+  it('generates prefixed ids and reads the clock', () => {
+    expect(randomIds.next('ms')).toMatch(/^ms_[0-9a-f]{20}$/u);
+    expect(systemClock.now()).toBeInstanceOf(Date);
+    expect(systemClock.monotonicMs()).toBeGreaterThan(0);
+  });
+});
