@@ -57,7 +57,10 @@ export function startOfDay(now: Date): Date {
  */
 export function decideFollowUp(mission: Mission, rules: OutboundRules): DialDecision {
   if (rules.mode === 'off') return { ok: false, reason: 'outbound calls are disabled' };
-  if (!/^\+[1-9]\d{7,14}$/u.test(mission.requesterPhone)) return { ok: false, reason: 'no callback number' };
+  const phone = mission.requesterPhone;
+  // A full number, or a browser client Hablo issued (Voice JS SDK / text calls, ADR 0015).
+  if (!/^\+[1-9]\d{7,14}$/u.test(phone) && !/^client:hablo-web-[a-f0-9]{12}$/u.test(phone))
+    return { ok: false, reason: 'no callback number' };
   if (rules.habloNumbers.includes(mission.requesterPhone))
     return { ok: false, reason: 'the caller is Hablo itself' };
   return { ok: true, to: mission.requesterPhone };

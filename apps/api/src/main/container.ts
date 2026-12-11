@@ -1,10 +1,13 @@
+import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 import { pino } from 'pino';
 
 import { CallDesk } from '../application/call-desk.js';
+import { CallMe } from '../application/call-me.js';
 import { ConsultBroker } from '../application/consult-broker.js';
+import { LiveMissionRepository } from '../application/live-missions.js';
 import { MissionDispatcher } from '../application/mission-dispatcher.js';
 import {
   type LanguageModel,
@@ -17,7 +20,10 @@ import {
 import { LatencyWindow } from '../domain/latency.js';
 import { MuseLanguageModel } from '../infrastructure/llm/muse-language-model.js';
 import { RuleLanguageModel } from '../infrastructure/llm/rule-language-model.js';
+import { HmacLiveAccess, MemoryLiveFeed } from '../infrastructure/live/memory-live-feed.js';
 import { SqliteMissionRepository } from '../infrastructure/persistence/sqlite-mission-repository.js';
+import { WebPhone } from '../infrastructure/simulation/web-phone.js';
+import { TwilioVoiceTokens } from '../infrastructure/twilio/access-token.js';
 import {
   type AnswerScenario,
   type SimulatedNetworkOptions,
@@ -28,7 +34,13 @@ import {
 import { MemoryTicketStore, randomIds, systemClock } from '../infrastructure/system.js';
 import { TwilioMessenger } from '../infrastructure/twilio/twilio-messenger.js';
 import { TwilioRestCaller } from '../infrastructure/twilio/twilio-rest-caller.js';
-import { type HttpDependencies, OUTBOUND_PATH, OUTBOUND_STATUS_PATH } from '../presentation/http-app.js';
+import {
+  type HttpDependencies,
+  OUTBOUND_PATH,
+  OUTBOUND_STATUS_PATH,
+  VOICE_PATH,
+} from '../presentation/http-app.js';
+import { VoiceConversations } from '../presentation/web-api.js';
 import { type Config } from './config.js';
 
 export interface ContainerOverrides {
@@ -68,8 +80,17 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
   };
 
   if (config.DATABASE_PATH !== ':memory:') mkdirSync(dirname(config.DATABASE_PATH), { recursive: true });
-  const missions = new SqliteMissionRepository(config.DATABASE_PATH);
+  const feed = new MemoryLiveFeed();
+  const store = new SqliteMissionRepository(config.DATABASE_PATH);
+  const missions = new LiveMissionRepository(store, feed);
   const latency = new LatencyWindow();
+  const endpoint = {
+    serverUrl: config.SIMULATED_NETWORK_URL ?? `http://127.0.0.1:${config.PORT}`,
+    publicBaseUrl: config.PUBLIC_BASE_URL,
+    ...(config.TWILIO_AUTH_TOKEN === undefined ? {} : { authToken: config.TWILIO_AUTH_TOKEN }),
+  };
+  // Text calls from the browser need the simulated network: its consults and callbacks ring the browser.
+  const webPhone = config.OUTBOUND_MODE === 'simulated' ? new WebPhone(endpoint, log) : undefined;
 
   const model =
     overrides.model ??
@@ -85,7 +106,7 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
 
   // The simulated network needs the desk (its callees) and the desk needs the dispatcher: bound lazily.
   let desk: CallDesk | null = null;
-  const line = phoneLine(config, log, overrides, async (channel, request) => {
+  const line = phoneLine(config, log, overrides, webPhone, async (channel, request) => {
     if (desk === null) throw new Error('desk not ready');
     if (request.leg === 'mission') return desk.openLocalReceptionist(channel);
     const missionId = new URL(request.answerUrl).searchParams.get('mission') ?? '';
@@ -98,6 +119,7 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
     missions,
     caller: line.caller,
     ...(line.messenger === undefined ? {} : { messenger: line.messenger }),
+    feed,
     clock: systemClock,
     logger: log,
     settings: {
@@ -129,6 +151,7 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
     maxConcurrentCalls: config.MAX_CONCURRENT_CALLS,
     dispatcher,
     broker,
+    feed,
     ...(overrides.wait === undefined ? {} : { wait: overrides.wait }),
     onTurn: (sample) => {
       latency.record(sample);
@@ -136,6 +159,41 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
     },
   });
   desk = frontDesk;
+
+  const habloNumbers = [config.TWILIO_PHONE_NUMBER, config.DEMO_RECEPTIONIST_NUMBER].filter(
+    (number): number is string => number !== undefined,
+  );
+  const placesRealCalls = config.OUTBOUND_MODE === 'demo' || config.OUTBOUND_MODE === 'live';
+  const callMe =
+    placesRealCalls && config.CALL_ME_CODE !== undefined && config.TWILIO_PHONE_NUMBER !== undefined
+      ? new CallMe({
+          caller: line.caller,
+          clock: systemClock,
+          logger: log,
+          settings: {
+            accessCode: config.CALL_ME_CODE,
+            from: config.TWILIO_PHONE_NUMBER,
+            allowedPrefixes: config.OUTBOUND_ALLOWED_PREFIXES,
+            habloNumbers,
+            answerUrl: (language) => `${config.PUBLIC_BASE_URL}${VOICE_PATH}?lang=${language}`,
+            statusCallbackUrl: `${config.PUBLIC_BASE_URL}${OUTBOUND_STATUS_PATH}`,
+            ringTimeoutSeconds: config.OUTBOUND_RING_SECONDS,
+            timeLimitSeconds: config.MAX_CALL_SECONDS,
+          },
+        })
+      : undefined;
+  const voiceTokens =
+    config.TWILIO_ACCOUNT_SID !== undefined &&
+    config.TWILIO_API_KEY_SID !== undefined &&
+    config.TWILIO_API_KEY_SECRET !== undefined &&
+    config.TWILIO_TWIML_APP_SID !== undefined
+      ? new TwilioVoiceTokens({
+          accountSid: config.TWILIO_ACCOUNT_SID,
+          apiKeySid: config.TWILIO_API_KEY_SID,
+          apiKeySecret: config.TWILIO_API_KEY_SECRET,
+          outgoingApplicationSid: config.TWILIO_TWIML_APP_SID,
+        })
+      : undefined;
 
   return {
     logger: log,
@@ -146,6 +204,18 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
       broker,
       latency: () => latency.summary(),
       logger: log,
+      webDist: config.WEB_DIST,
+      web: {
+        feed,
+        access: new HmacLiveAccess(config.LIVE_SECRET ?? randomBytes(32).toString('hex')),
+        logger: log,
+        voiceConversations: new VoiceConversations(),
+        ...(webPhone === undefined ? {} : { textCalls: webPhone }),
+        ...(voiceTokens === undefined ? {} : { voiceTokens }),
+        ...(callMe === undefined ? {} : { callMe }),
+        ...(config.PRESENTER_KEY === undefined ? {} : { presenterKey: config.PRESENTER_KEY }),
+        ...(config.TWILIO_PHONE_NUMBER === undefined ? {} : { phoneNumber: config.TWILIO_PHONE_NUMBER }),
+      },
       settings: {
         publicBaseUrl: config.PUBLIC_BASE_URL,
         authToken: config.TWILIO_AUTH_TOKEN ?? '',
@@ -160,7 +230,7 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
       },
     },
     close: () => {
-      missions.close();
+      store.close();
     },
   };
 }
@@ -173,6 +243,7 @@ function phoneLine(
   config: Config,
   logger: Logger,
   overrides: ContainerOverrides,
+  webPhone: WebPhone | undefined,
   openCallee: SimulatedNetworkOptions['openCallee'],
 ): { readonly caller: OutboundCaller; readonly messenger: Messenger | undefined } {
   if (
@@ -191,6 +262,7 @@ function phoneLine(
     publicBaseUrl: config.PUBLIC_BASE_URL,
     ...(config.TWILIO_AUTH_TOKEN === undefined ? {} : { authToken: config.TWILIO_AUTH_TOKEN }),
     openCallee,
+    ...(webPhone === undefined ? {} : { takeOver: (request, call) => webPhone.adopt(request, call) }),
     logger,
     ...(overrides.scenario === undefined ? {} : { scenario: overrides.scenario }),
     ...(overrides.onLine === undefined ? {} : { onLine: overrides.onLine }),

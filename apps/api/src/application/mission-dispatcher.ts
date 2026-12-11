@@ -10,6 +10,7 @@ import {
 } from '../domain/mission.js';
 import { decideDial, decideFollowUp, type OutboundRules, startOfDay } from '../domain/outbound-policy.js';
 import { smsSummary } from '../domain/phrases.js';
+import { type LiveFeed } from './live.js';
 import {
   type Clock,
   type Logger,
@@ -50,6 +51,7 @@ export class MissionDispatcher {
       readonly missions: MissionRepository;
       readonly caller: OutboundCaller;
       readonly messenger?: Messenger;
+      readonly feed?: LiveFeed;
       readonly clock: Clock;
       readonly logger: Logger;
       readonly settings: DispatchSettings;
@@ -127,12 +129,17 @@ export class MissionDispatcher {
     const notified = markNotified(mission, clock.now());
     await missions.save(notified);
 
-    if (messenger !== undefined && decideFollowUp(mission, settings.rules).ok) {
+    // Only phones get texts: a browser client hears the callback instead.
+    const textable = !mission.requesterPhone.startsWith('client:');
+    if (messenger !== undefined && textable && decideFollowUp(mission, settings.rules).ok) {
       try {
-        await messenger.sendSms({
-          to: mission.requesterPhone,
-          from: settings.from,
-          body: smsSummary(mission.requesterLanguage, mission),
+        const body = smsSummary(mission.requesterLanguage, mission);
+        await messenger.sendSms({ to: mission.requesterPhone, from: settings.from, body });
+        this.deps.feed?.publish({
+          type: 'sms',
+          conversationId: mission.callSid,
+          body,
+          at: clock.now().toISOString(),
         });
       } catch (error) {
         logger.error({ missionId, err: describe(error) }, 'result SMS not sent');

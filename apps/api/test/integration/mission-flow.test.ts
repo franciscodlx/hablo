@@ -73,7 +73,7 @@ async function start(
     wait: instant,
     scenario,
     holdMs: 5000,
-    onLine: (placed, line) => lines.push({ ...line, leg: placed.leg }),
+    onLine: (placed, line) => lines.push({ ...line, leg: placed.leg as OutboundLeg }),
     onSms: (message) => sms.push(message),
   });
   return { local: server, lines, sms };

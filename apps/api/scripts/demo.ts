@@ -17,7 +17,7 @@ const lines = [
   'No, eso es todo, gracias.',
 ];
 
-const LEG_LABEL = {
+const LEG_LABEL: Record<string, string> = {
   mission: '☎️  Hablo → clinic',
   consult: '❓ Hablo → Ana (consult)',
   callback: '📲 Hablo → Ana (callback)',

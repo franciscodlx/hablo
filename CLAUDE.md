@@ -15,6 +15,8 @@ confirmed _mission_, then makes the outbound call in the target's language and r
   demo receptionist (ADR 0008/0010); `demo`/`live` use Twilio REST (ADR 0009).
 - A mission has up to three outbound legs (`?mission=…&leg=mission|consult|callback`): the target, a live
   consult with the caller while the target holds (ADR 0011), and the result callback + SMS (ADR 0012).
+- Web app in `apps/web` (React 19 + Vite, port 7311 in dev; the API serves `apps/web/dist`). E2E: `pnpm e2e`
+  (Playwright + axe, port 7319, simulated network + rule brain). Live view over SSE (ADR 0014, 0015).
 - Port 7310 (API). Secrets only in `.env` (gitignored): never print their values.
 - ConversationRelay protocol reference: https://www.twilio.com/docs/voice/conversationrelay/websocket-messages
 - better-sqlite3 pinned to 12.4.1 (13.x crashes on Node 22.12).

@@ -46,6 +46,19 @@ const schema = z.object({
   /** Where the simulated phone network reaches this server (default: loopback on PORT). */
   SIMULATED_NETWORK_URL: optional,
 
+  // Web (ADR 0014, 0015)
+  WEB_DIST: z.string().default('../web/dist'),
+  /** Signs live-view keys. Random per boot when empty (keys then die with the process). */
+  LIVE_SECRET: optional,
+  /** Lets the presenter watch the latest conversation (demo video). At least 16 characters. */
+  PRESENTER_KEY: optional,
+  /** Voice JS SDK: an API key and a TwiML App whose Voice URL is {PUBLIC_BASE_URL}/twilio/voice. */
+  TWILIO_API_KEY_SID: optional,
+  TWILIO_API_KEY_SECRET: optional,
+  TWILIO_TWIML_APP_SID: optional,
+  /** "Call me": the access code judges type on the page. Empty: disabled. */
+  CALL_ME_CODE: optional,
+
   MAX_CONCURRENT_CALLS: z.coerce.number().int().min(1).max(100).default(5),
   MAX_CALL_SECONDS: z.coerce.number().int().min(30).max(3600).default(600),
 
@@ -100,6 +113,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     if (!config.PUBLIC_BASE_URL.startsWith('https://'))
       problems.push('production requires an https PUBLIC_BASE_URL');
   }
+  if (config.PRESENTER_KEY !== undefined && config.PRESENTER_KEY.length < 16)
+    problems.push('PRESENTER_KEY must have at least 16 characters');
+  if (config.CALL_ME_CODE !== undefined && config.CALL_ME_CODE.length < 6)
+    problems.push('CALL_ME_CODE must have at least 6 characters');
   if (problems.length > 0) throw new ConfigError(problems);
 
   return { ...config, PUBLIC_BASE_URL: config.PUBLIC_BASE_URL.replace(/\/+$/u, ''), llm };

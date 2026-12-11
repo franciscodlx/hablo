@@ -40,6 +40,11 @@ export interface SimulatedNetworkOptions extends SimulatorEndpoint {
   readonly holdMs?: number;
   readonly onLine?: (request: PlaceCallRequest, line: TranscriptLine) => void;
   readonly onSms?: (sms: SimulatedSms) => void;
+  /**
+   * Lets someone else take an answered call, instead of the in-process callee: a browser user on a text
+   * call answers their own consult and callback (ADR 0015). Return `null` to decline.
+   */
+  readonly takeOver?: (request: PlaceCallRequest, call: SimulatedCall) => Promise<void> | null;
 }
 
 /** Collects what the in-process callee says, reply by reply. */
@@ -136,7 +141,8 @@ export class SimulatedPhoneNetwork implements OutboundCaller, Messenger {
       answeredBy: scenario === 'machine' ? 'machine_start' : 'human',
     });
     if (twiml !== null) {
-      await this.converse(request, call, maxTurns);
+      const adopted = this.options.takeOver?.(request, call) ?? null;
+      await (adopted ?? this.converse(request, call, maxTurns));
       await call.hangUp();
     }
     await this.status(request, callSid, 'completed', Math.round((performance.now() - started) / 1000));

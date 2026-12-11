@@ -1,10 +1,16 @@
-import { guessLanguageFromNumber, languageName, type LanguageCode } from '../domain/language.js';
+import {
+  guessLanguageFromNumber,
+  languageName,
+  type LanguageCode,
+  matchLanguage,
+} from '../domain/language.js';
 import { failMission, type Mission, openConsult } from '../domain/mission.js';
 import { callbackOpening, consultOpening, outboundOpening, phrasesFor } from '../domain/phrases.js';
 import { CallSession, type CallSessionOptions, type TurnSample } from './call-session.js';
 import { type ConsultBroker, relayAnswerTool } from './consult-broker.js';
 import { callbackPrompt, consultPrompt, simulatedCallerPrompt } from './follow-up-prompts.js';
 import { intakePrompt } from './intake-prompt.js';
+import { type LiveFeed, type LiveLeg } from './live.js';
 import { type MissionDispatcher } from './mission-dispatcher.js';
 import { missionPrompt } from './mission-prompt.js';
 import {
@@ -36,6 +42,8 @@ export interface CallDeskDependencies {
   readonly dispatcher?: MissionDispatcher;
   /** Live consults during mission calls (ADR 0011). Absent: Hablo cannot ask the caller mid-call. */
   readonly broker?: ConsultBroker;
+  /** The live view (ADR 0014). */
+  readonly feed?: LiveFeed;
   readonly onTurn?: (sample: TurnSample) => void;
   readonly wait?: (ms: number) => Promise<void>;
 }
@@ -43,6 +51,11 @@ export interface CallDeskDependencies {
 export interface IncomingCall {
   readonly callSid: string;
   readonly from: string;
+  /** Present when Hablo placed the call ("call me", ADR 0015): the caller is then `to`. */
+  readonly to?: string;
+  readonly direction?: string;
+  /** Language chosen on the web page (`lang` parameter of browser calls). */
+  readonly language?: string;
 }
 
 /** How to answer a call: connect it to the relay, or end it with a short message (or none). */
@@ -71,6 +84,10 @@ export type OpenResult =
 const MACHINE = /^(machine|fax)/u;
 
 interface Profile {
+  /** The intake CallSid this session belongs to: the live view groups every leg under it. */
+  readonly conversationId: string;
+  readonly leg: LiveLeg | null;
+  readonly callerPhone: string;
   readonly language: LanguageCode;
   readonly greeting: string;
   readonly greetingBy: 'relay' | 'session';
@@ -85,8 +102,14 @@ interface Profile {
  * target, a consult with the caller, the result callback) and the demo receptionist. It enforces the
  * concurrency cap and reacts when sessions end (dial the mission, tell the caller the result…).
  */
+interface ActiveCall {
+  readonly purpose: SessionPurpose;
+  readonly conversationId: string;
+  readonly leg: LiveLeg | null;
+}
+
 export class CallDesk {
-  private readonly active = new Map<string, SessionPurpose>();
+  private readonly active = new Map<string, ActiveCall>();
 
   constructor(private readonly deps: CallDeskDependencies) {}
 
@@ -94,12 +117,15 @@ export class CallDesk {
     return this.active.size;
   }
 
-  /** Someone calls Hablo's number. */
+  /** Someone calls Hablo (phone or browser), or answers the call Hablo placed for them ("call me"). */
   answer(call: IncomingCall): AnswerPlan {
-    const language = guessLanguageFromNumber(call.from);
+    const callerPhone =
+      call.direction?.startsWith('outbound') === true && call.to !== undefined ? call.to : call.from;
+    const chosen = call.language === undefined ? null : matchLanguage(call.language);
+    const language = chosen ?? guessLanguageFromNumber(callerPhone);
     const phrases = phrasesFor(language);
     if (this.atCapacity(call.callSid)) return { kind: 'busy', language, message: phrases.busy };
-    return this.connect(call.callSid, { kind: 'intake' }, language, phrases.greeting);
+    return this.connect(call.callSid, { kind: 'intake', callerPhone, language }, language, phrases.greeting);
   }
 
   /**
@@ -149,12 +175,13 @@ export class CallDesk {
       return { ok: false, reason: 'invalid-ticket' };
     }
     if (this.atCapacity(setup.callSid)) return { ok: false, reason: 'busy' };
-    const profile = await this.profile(purpose, setup.from);
+    const profile = await this.profile(purpose, setup.callSid);
     if (profile === null) return { ok: false, reason: 'mission-unavailable' };
 
-    this.active.set(setup.callSid, purpose);
-    const session = this.session(setup.callSid, setup.from, profile, channel);
+    this.active.set(setup.callSid, { purpose, conversationId: profile.conversationId, leg: profile.leg });
+    const session = this.session(setup.callSid, profile, channel);
     if (purpose.kind === 'mission') this.deps.broker?.attach(purpose.missionId, session);
+    this.publishCall(setup.callSid, profile.conversationId, profile.leg, 'started');
     return { ok: true, session, purpose };
   }
 
@@ -163,7 +190,7 @@ export class CallDesk {
    * the callee in-process. No ticket, no capacity slot.
    */
   openLocalReceptionist(channel: CallChannel): CallSession {
-    return this.session('CAlocal-receptionist', '+10000000000', this.receptionistProfile(), channel);
+    return this.session('CAlocal-receptionist', this.receptionistProfile(), channel);
   }
 
   /** The caller, played in-process by the simulated phone network for consults and callbacks. */
@@ -176,8 +203,10 @@ export class CallDesk {
     };
     return this.session(
       'CAlocal-caller',
-      '+10000000001',
       {
+        conversationId: 'CAlocal-caller',
+        leg: null,
+        callerPhone: '+10000000001',
         language,
         greeting: greetings[language],
         greetingBy: 'relay',
@@ -190,8 +219,10 @@ export class CallDesk {
 
   /** The relay socket of `callSid` closed: react according to what the session was for. */
   async release(callSid: string): Promise<Mission | null> {
-    const purpose = this.active.get(callSid);
+    const call = this.active.get(callSid);
     this.active.delete(callSid);
+    if (call !== undefined) this.publishCall(callSid, call.conversationId, call.leg, 'ended');
+    const purpose = call?.purpose;
     switch (purpose?.kind) {
       case 'intake':
         return (await this.deps.dispatcher?.afterIntake(callSid)) ?? null;
@@ -209,11 +240,28 @@ export class CallDesk {
     }
   }
 
-  private session(callSid: string, from: string, profile: Profile, channel: CallChannel): CallSession {
+  private session(callSid: string, profile: Profile, channel: CallChannel): CallSession {
+    const { feed, clock } = this.deps;
+    const leg = profile.leg;
     return new CallSession({
+      ...(feed === undefined || leg === null
+        ? {}
+        : {
+            onLine: (speaker: 'caller' | 'hablo' | 'note' | 'keys', text: string) => {
+              feed.publish({
+                type: 'line',
+                conversationId: profile.conversationId,
+                callSid,
+                leg,
+                speaker,
+                text,
+                at: clock.now().toISOString(),
+              });
+            },
+          }),
       call: {
         callSid,
-        callerPhone: from,
+        callerPhone: profile.callerPhone,
         language: profile.language,
         greeting: profile.greeting,
         greetingBy: profile.greetingBy,
@@ -239,16 +287,36 @@ export class CallDesk {
     return { kind: 'connect', ticket: this.deps.tickets.issue(callSid, purpose), language, greeting };
   }
 
+  private publishCall(
+    callSid: string,
+    conversationId: string,
+    leg: LiveLeg | null,
+    state: 'started' | 'ended',
+  ): void {
+    if (leg === null) return;
+    this.deps.feed?.publish({
+      type: 'call',
+      conversationId,
+      callSid,
+      leg,
+      state,
+      at: this.deps.clock.now().toISOString(),
+    });
+  }
+
   private atCapacity(callSid: string): boolean {
     const full = this.active.size >= this.deps.maxConcurrentCalls;
     if (full) this.deps.logger.warn({ callSid, active: this.active.size }, 'call rejected: at capacity');
     return full;
   }
 
-  private async profile(purpose: SessionPurpose, from: string): Promise<Profile | null> {
+  private async profile(purpose: SessionPurpose, callSid: string): Promise<Profile | null> {
     if (purpose.kind === 'intake') {
-      const language = guessLanguageFromNumber(from);
+      const language = purpose.language;
       return {
+        conversationId: callSid,
+        leg: 'intake',
+        callerPhone: purpose.callerPhone,
         language,
         greeting: phrasesFor(language).greeting,
         greetingBy: 'relay',
@@ -261,9 +329,15 @@ export class CallDesk {
     const mission = await this.deps.missions.findById(purpose.missionId);
     if (mission === null || !legIsActive(mission, purpose.kind)) return null;
     const { missions, clock, broker } = this.deps;
+    const shared = {
+      conversationId: mission.callSid,
+      leg: purpose.kind,
+      callerPhone: mission.requesterPhone,
+    };
     switch (purpose.kind) {
       case 'mission':
         return {
+          ...shared,
           language: mission.targetLanguage,
           greeting: outboundOpening(mission.targetLanguage, mission.requesterName),
           greetingBy: 'session',
@@ -279,6 +353,7 @@ export class CallDesk {
       case 'consult': {
         const question = openConsult(mission)?.question ?? '';
         return {
+          ...shared,
           language: mission.requesterLanguage,
           greeting: consultOpening(mission.requesterLanguage, mission.requesterName, mission.targetName),
           greetingBy: 'session',
@@ -289,6 +364,7 @@ export class CallDesk {
       }
       case 'callback':
         return {
+          ...shared,
           language: mission.requesterLanguage,
           greeting: callbackOpening(mission.requesterLanguage, mission),
           greetingBy: 'session',
@@ -300,6 +376,9 @@ export class CallDesk {
 
   private receptionistProfile(): Profile {
     return {
+      conversationId: 'receptionist',
+      leg: null,
+      callerPhone: '+10000000000',
       language: 'en-US',
       greeting: DEMO_CLINIC.greeting,
       greetingBy: 'relay',

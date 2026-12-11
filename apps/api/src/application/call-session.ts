@@ -42,6 +42,8 @@ export interface CallSessionOptions {
    * `single`: each key is handed over at once, like a phone menu does (the demo receptionist's menu).
    */
   readonly digitMode?: 'until-pound' | 'single';
+  /** Every line of the call as it happens, for the live view (ADR 0014). */
+  readonly onLine?: (speaker: 'caller' | 'hablo' | 'note' | 'keys', text: string) => void;
 }
 
 interface RunningTurn {
@@ -75,8 +77,13 @@ export class CallSession {
 
   constructor(private readonly options: CallSessionOptions) {
     this.language = options.call.language;
-    if (options.call.greetingBy === 'session') this.pendingOpening = options.call.greeting;
-    else this.transcript.addAssistant(options.call.greeting);
+    if (options.call.greetingBy === 'session') {
+      this.pendingOpening = options.call.greeting;
+    } else {
+      this.transcript.addAssistant(options.call.greeting);
+      // ConversationRelay speaks it, but it is still the first line the caller hears.
+      options.onLine?.('hablo', options.call.greeting);
+    }
   }
 
   get messages(): readonly Message[] {
@@ -134,6 +141,7 @@ export class CallSession {
     if (detected !== null) this.language = detected;
     if (!isNote) this.callerTurns += 1;
     this.transcript.addUser(words);
+    this.options.onLine?.(isNote ? 'note' : 'caller', isNote ? words.slice(1, -1) : words);
     if (sequence !== this.latestSpeech) return;
     await this.startTurn();
   }
@@ -173,6 +181,7 @@ export class CallSession {
     const line = phrasesFor(this.language).timeUp;
     this.options.channel.speak(line, { last: true, language: this.language });
     this.transcript.addAssistant(line);
+    this.options.onLine?.('hablo', line);
     await this.hangUp('time-limit', line);
   }
 
@@ -213,6 +222,7 @@ export class CallSession {
       if (closed) return;
       closed = true;
       channel.speak('', { last: true, language: this.language });
+      if (spoken.trim() !== '') this.options.onLine?.('hablo', spoken.trim());
     };
     const say = (token: string): void => {
       if (token === '') return;
@@ -242,7 +252,10 @@ export class CallSession {
             channel.switchLanguage(language);
           }
           endReason ??= outcome.effects?.endCall ?? null;
-          if (outcome.effects?.sendDigits !== undefined) channel.sendDigits(outcome.effects.sendDigits);
+          if (outcome.effects?.sendDigits !== undefined) {
+            channel.sendDigits(outcome.effects.sendDigits);
+            this.options.onLine?.('keys', outcome.effects.sendDigits);
+          }
           if (outcome.effects?.quiet === true) quiet = true;
         }
         if (isAborted(signal)) return;
@@ -261,6 +274,7 @@ export class CallSession {
       channel.speak(line, { last: true, language: this.language });
       closed = true;
       this.transcript.addAssistant(line);
+      this.options.onLine?.('hablo', `${spoken} ${line}`.trim());
       return;
     } finally {
       // An aborted reply is still closed, or ConversationRelay would glue the next reply onto it.

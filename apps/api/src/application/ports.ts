@@ -53,7 +53,7 @@ export interface MissionRepository {
 
 /** What a relay session is for: the intake call, an outbound mission call, or the demo receptionist. */
 export type SessionPurpose =
-  | { readonly kind: 'intake' }
+  | { readonly kind: 'intake'; readonly callerPhone: string; readonly language: LanguageCode }
   | { readonly kind: OutboundLeg; readonly missionId: string }
   | { readonly kind: 'receptionist' };
 
@@ -74,7 +74,8 @@ export interface TicketStore {
 }
 
 export interface PlaceCallRequest {
-  readonly leg: OutboundLeg;
+  /** `intake`: Hablo calls someone who asked for it ("call me", ADR 0015) to start an intake. */
+  readonly leg: OutboundLeg | 'intake';
   readonly to: string;
   readonly from: string;
   /** Voice webhook Twilio requests when the callee answers. */

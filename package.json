@@ -12,8 +12,8 @@
   "scripts": {
     "prepare": "husky || true",
     "dev": "pnpm --filter @hablo/api dev",
-    "build": "pnpm --filter @hablo/api build",
-    "typecheck": "pnpm -r typecheck",
+    "build": "pnpm --filter @hablo/web build && pnpm --filter @hablo/api build",
+    "typecheck": "pnpm -r typecheck && tsc -p tsconfig.json",
     "lint": "pnpm -r lint",
     "test": "pnpm -r test",
     "test:coverage": "pnpm --filter @hablo/api test:coverage",
@@ -21,11 +21,16 @@
     "format:check": "prettier --check .",
     "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test",
     "call": "pnpm --filter @hablo/api call",
-    "demo": "pnpm --filter @hablo/api demo"
+    "demo": "pnpm --filter @hablo/api demo",
+    "web": "pnpm --filter @hablo/web dev",
+    "e2e": "playwright test",
+    "e2e:ui": "playwright test --ui"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@commitlint/cli": "21.3.0",
     "@commitlint/config-conventional": "21.3.0",
+    "@playwright/test": "1.65.2",
     "@types/node": "22.20.7",
     "husky": "9.1.7",
     "lint-staged": "17.7.0",

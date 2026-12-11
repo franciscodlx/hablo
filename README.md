@@ -12,8 +12,9 @@ powered by **Meta Muse**.
 people with speech or hearing difficulties, and anyone who dreads phone calls. Phone calls are still how
 most of the world gets things done, so they shouldn't be a barrier.
 
-> Status: **iteration 3 of 7**: intake, outbound call, phone menus, live consult, result callback + SMS
-> all work end to end (see [Roadmap](#roadmap)).
+> Status: **iteration 4 of 7**: intake, outbound call, phone menus, live consult, result callback + SMS,
+> and a web app to try it (by typing, from the browser, or "call me") with a live view of every line.
+> See [Roadmap](#roadmap).
 
 ```text
 📞 Ana calls Hablo
@@ -103,6 +104,10 @@ What works so far:
   to allowed country codes, never to the caller or Hablo itself, with a daily limit per caller.
 - **A demo clinic to call** ([ADR 0010](docs/adr/0010-demo-receptionist.md)): Maya, of the fictional
   Sunrise Family Clinic, behind a phone menu, answers a second Twilio number in demo mode.
+- **Try it on the web** ([ADR 0015](docs/adr/0015-web-calls-and-call-me.md)): call by typing (no Twilio
+  needed; the consult and callback ring your tab), call from the browser with the Voice JS SDK, or have
+  Hablo call your phone. A **live view** shows both phone lines side by side and the mission card as it
+  happens ([ADR 0014](docs/adr/0014-live-view.md)). Accessible (WCAG 2.2 AA, checked with axe).
 - **Locked down**: signed webhooks and relay handshake, single-use session tickets, a concurrency cap and
   a maximum call length ([ADR 0006](docs/adr/0006-twilio-request-authentication.md)). Fails gracefully:
   if the model fails, the caller hears an apology, never silence.
@@ -114,14 +119,21 @@ Requirements: Node 22.12+, pnpm 12.
 ```bash
 pnpm install
 pnpm demo        # the whole story above, in text, through the real server + simulated phone network
-pnpm check       # typecheck + lint + format + 144 tests
+pnpm check       # typecheck + lint + format + 165 unit/integration tests
+pnpm e2e         # Playwright + axe: the whole mission in a browser, desktop and mobile
 ```
 
-Talk to it by typing, as if you were on the phone:
+Use the web app (call by typing; the consult and the callback ring your tab):
 
 ```bash
 cp .env.example .env            # set TWILIO_SIGNATURE=off for local only, or set TWILIO_AUTH_TOKEN
-pnpm dev                        # http://localhost:7310
+pnpm dev                        # API on http://localhost:7310
+pnpm web                        # web app on http://localhost:7311 (or `pnpm build` and the API serves it)
+```
+
+Or from the terminal:
+
+```bash
 pnpm call --from +525512345678
 #   type to speak · /keys 5551234# keypad · /interrupt barge in · /lang es-MX text · /quit
 ```
@@ -144,24 +156,34 @@ Outbound calls (`OUTBOUND_MODE`):
 - `live`: Hablo calls the real target. Enable only the countries you need in Twilio's **Voice Geographic
   Permissions** and keep `OUTBOUND_ALLOWED_PREFIXES` in line with them.
 
+From the web:
+
+- **Call from the browser**: create an API key (`TWILIO_API_KEY_SID`/`SECRET`) and a TwiML App whose Voice
+  URL is `POST {PUBLIC_BASE_URL}/twilio/voice` (`TWILIO_TWIML_APP_SID`).
+- **Call me**: set `CALL_ME_CODE` (demo or live mode) and share it with the judges.
+- **Presenter view**: set `PRESENTER_KEY` and open `/present?key=…` to follow the latest call live.
+
 ## Configuration
 
 See [`.env.example`](.env.example). Highlights:
 
-| Variable                                             | Default              | Purpose                                                                       |
-| ---------------------------------------------------- | -------------------- | ----------------------------------------------------------------------------- |
-| `MUSE_API_KEY` / `MUSE_MODEL`                        | — / `muse-spark-1.3` | The model. Without a key: offline rule brain.                                 |
-| `MUSE_REASONING_EFFORT`                              | `minimal`            | Keeps the first token fast enough for voice.                                  |
-| `TWILIO_AUTH_TOKEN`                                  | —                    | Validates `X-Twilio-Signature` on webhooks and the relay handshake.           |
-| `TWILIO_SIGNATURE`                                   | `enforce`            | `off` only for local development; production refuses it.                      |
-| `TRANSCRIPTION_LANGUAGE`                             | `multi`              | Detect the caller's language on every utterance.                              |
-| `TTS_PROVIDER` / `TTS_VOICE`                         | Twilio defaults      | Pick ConversationRelay voices.                                                |
-| `OUTBOUND_MODE`                                      | `simulated`          | `simulated`, `demo` (call the receptionist), `live` (call the target), `off`. |
-| `DEMO_RECEPTIONIST_NUMBER`                           | —                    | Second Twilio number for `demo` mode.                                         |
-| `OUTBOUND_ALLOWED_PREFIXES` / `OUTBOUND_DAILY_LIMIT` | `+1,+52` / `5`       | Live-call rules.                                                              |
-| `OUTBOUND_MACHINE_DETECTION`                         | `true`               | Hang up on answering machines.                                                |
-| `SMS_ENABLED`                                        | `true`               | Text the caller the result (US recipients need A2P 10DLC).                    |
-| `MAX_CONCURRENT_CALLS` / `MAX_CALL_SECONDS`          | `5` / `600`          | Anti-abuse limits.                                                            |
+| Variable                                                  | Default              | Purpose                                                                       |
+| --------------------------------------------------------- | -------------------- | ----------------------------------------------------------------------------- |
+| `MUSE_API_KEY` / `MUSE_MODEL`                             | — / `muse-spark-1.3` | The model. Without a key: offline rule brain.                                 |
+| `MUSE_REASONING_EFFORT`                                   | `minimal`            | Keeps the first token fast enough for voice.                                  |
+| `TWILIO_AUTH_TOKEN`                                       | —                    | Validates `X-Twilio-Signature` on webhooks and the relay handshake.           |
+| `TWILIO_SIGNATURE`                                        | `enforce`            | `off` only for local development; production refuses it.                      |
+| `TRANSCRIPTION_LANGUAGE`                                  | `multi`              | Detect the caller's language on every utterance.                              |
+| `TTS_PROVIDER` / `TTS_VOICE`                              | Twilio defaults      | Pick ConversationRelay voices.                                                |
+| `OUTBOUND_MODE`                                           | `simulated`          | `simulated`, `demo` (call the receptionist), `live` (call the target), `off`. |
+| `DEMO_RECEPTIONIST_NUMBER`                                | —                    | Second Twilio number for `demo` mode.                                         |
+| `OUTBOUND_ALLOWED_PREFIXES` / `OUTBOUND_DAILY_LIMIT`      | `+1,+52` / `5`       | Live-call rules.                                                              |
+| `OUTBOUND_MACHINE_DETECTION`                              | `true`               | Hang up on answering machines.                                                |
+| `SMS_ENABLED`                                             | `true`               | Text the caller the result (US recipients need A2P 10DLC).                    |
+| `TWILIO_API_KEY_SID` / `_SECRET` / `TWILIO_TWIML_APP_SID` | —                    | Calls from the browser (Voice JS SDK).                                        |
+| `CALL_ME_CODE`                                            | —                    | Enables "call me" on the web page (demo/live).                                |
+| `PRESENTER_KEY` / `LIVE_SECRET`                           | — / random per boot  | Presenter view; signing key of live-view links.                               |
+| `MAX_CONCURRENT_CALLS` / `MAX_CALL_SECONDS`               | `5` / `600`          | Anti-abuse limits.                                                            |
 
 ## Architecture
 
@@ -169,11 +191,12 @@ Hexagonal (ports and adapters), Node 22 + TypeScript (strict), layer boundaries 
 Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and the [ADRs](docs/adr).
 
 ```
+apps/web/             React 19 + Vite: home, live conversation view (two lines + mission card), presenter
 apps/api/
   src/domain/          missions (lifecycle, outcome, consults), dial policy, transcript, languages, phrases
   src/application/     CallSession, CallDesk, MissionDispatcher, ConsultBroker, personas, tools
   src/infrastructure/  Muse (streaming), rule brain, SQLite, tickets, Twilio REST + SMS, simulated phone network
-  src/presentation/    webhooks (voice, outbound legs, status, receptionist), TwiML, ConversationRelay socket
+  src/presentation/    webhooks, TwiML, ConversationRelay socket, web API (text calls, voice tokens, call me, SSE)
   src/shared/          Twilio request signatures
   src/main/            config + composition root
   scripts/             pnpm call, pnpm demo
@@ -184,8 +207,10 @@ apps/api/
 - 144 tests (Vitest): domain, call session (barge-in, preemption, tool loops, quiet turns, keys, notes,
   failures, time limit, lazy opening), tools, dispatcher and dial policy, consult broker, adapters (Muse,
   Twilio REST + SMS, SQLite), and full missions over HTTP + WebSocket through the simulated phone network:
-  phone menu, live consult, unreachable caller, answering machines, busy, no-answer, SMS and callback.
-  ~97 % line coverage.
+  phone menu, live consult, unreachable caller, answering machines, busy, no-answer, SMS and callback;
+  the web API with the live view over SSE. ~97 % line coverage.
+- Playwright + axe (`pnpm e2e`, desktop and mobile): the whole mission driven from the browser, keypad,
+  presenter view, and no WCAG 2.2 AA violations on any screen.
 - Husky: `lint-staged` (Prettier) on commit, Conventional Commits (commitlint), `pnpm check` on push.
 
 ## Roadmap
@@ -193,7 +218,7 @@ apps/api/
 1. ✅ **Intake call**: ConversationRelay server, streaming + barge-in, multilingual, mission tools, security, simulator.
 2. ✅ **The outbound call**: mission brief, AI disclosure, outcome reporting, dial policy, demo receptionist, simulated phone network.
 3. ✅ **Real-world calls**: phone menus (DTMF), hold, live consult with the caller on a second line, result callback + SMS.
-4. **Web**: call from the browser (Voice JS SDK), live multi-leg transcript, a page for judges to trigger a call.
+4. ✅ **Web**: call by typing, call from the browser (Voice JS SDK), "call me", live view of every line, presenter view, Playwright + axe.
 5. **Production**: real number, deployment on the homelab behind Cloudflare Tunnel, anti-fraud limits, CI.
 6. **Memory & insight**: remember returning callers, summaries, evals for latency and interruptions.
 7. **Submission**: demo video, architecture diagram, Devpost write-up.

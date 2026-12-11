@@ -87,6 +87,20 @@ a mission (`mission`, `consult`, `callback`, all on `/twilio/outbound?mission=�
   SMS summary through `Messenger` (`callerSummary` + details, in the caller's language) and a `callback`
   leg that reads the result.
 
+## The web and the live view (ADR 0014, 0015)
+
+- `CallSession.onLine` → `CallDesk` publishes `line` and `call` events per conversation (the intake
+  CallSid); `LiveMissionRepository` publishes every mission change as a `MissionView`; the dispatcher
+  publishes SMS. `MemoryLiveFeed` keeps a bounded history and fans out.
+- `GET /api/live/:id/events?key=…` (SSE) with HMAC keys per conversation; `/api/live/latest` for the
+  presenter.
+- `WebPhone` (simulated mode) gives each browser a `client:hablo-web-…` address: it dials the intake
+  through the real webhook and relay, and the simulated network hands the consult and callback legs to it
+  (`takeOver`). With Twilio, the Voice JS SDK does the same with real audio (`TwilioVoiceTokens`).
+- `CallMe` places an outbound intake to a typed number (access code + rate limits).
+- `apps/web` (React 19 + Vite) folds the SSE events with a pure reducer (`lib/live.ts`) and renders the
+  two lines and the mission card.
+
 ## Latency
 
 `CallSession` reports, per turn, `firstTokenMs` (end of the caller's speech → first token sent to TTS)

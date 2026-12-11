@@ -257,7 +257,7 @@ describe('system adapters', () => {
   it('issues single-use tickets bound to one call, carrying their purpose, that expire', () => {
     let now = 1000;
     const store = new MemoryTicketStore(100, () => now);
-    const ticket = store.issue('CA1', { kind: 'intake' });
+    const ticket = store.issue('CA1', { kind: 'intake', callerPhone: '+1', language: 'en-US' });
     expect(store.redeem(ticket, 'CA2')).toBeNull();
     const second = store.issue('CA1', { kind: 'mission', missionId: 'ms_1' });
     expect(store.redeem(second, 'CA1')).toEqual({ kind: 'mission', missionId: 'ms_1' });
@@ -265,7 +265,7 @@ describe('system adapters', () => {
     const late = store.issue('CA1', { kind: 'receptionist' });
     now += 101;
     expect(store.redeem(late, 'CA1')).toBeNull();
-    store.issue('CA3', { kind: 'intake' });
+    store.issue('CA3', { kind: 'intake', callerPhone: '+1', language: 'en-US' });
     expect(store.redeem('unknown', 'CA3')).toBeNull();
   });
 

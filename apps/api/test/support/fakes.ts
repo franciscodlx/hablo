@@ -169,7 +169,9 @@ export class AcceptAllTickets implements TicketStore {
     return `ticket-${callSid}`;
   }
   redeem(ticket: string, callSid: string): SessionPurpose | null {
-    return ticket === `ticket-${callSid}` ? (this.purposes.get(callSid) ?? { kind: 'intake' }) : null;
+    return ticket === `ticket-${callSid}`
+      ? (this.purposes.get(callSid) ?? { kind: 'intake', callerPhone: '+1', language: 'en-US' })
+      : null;
   }
 }
 

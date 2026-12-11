@@ -1,4 +1,6 @@
+import { existsSync } from 'node:fs';
 import { type IncomingMessage, type Server } from 'node:http';
+import { join, resolve } from 'node:path';
 import { type Duplex } from 'node:stream';
 
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
@@ -13,6 +15,7 @@ import { type Logger } from '../application/ports.js';
 import { type LatencySummary } from '../domain/latency.js';
 import { maskPhone } from '../domain/phone.js';
 import { handleRelayConnection, type RelayConnectionSettings } from './relay/relay-connection.js';
+import { registerWebApi, type WebApiDependencies } from './web-api.js';
 import { isValidTwilioSignature } from '../shared/twilio-signature.js';
 import { answerTwiml, hangupTwiml, type RelayTwimlSettings } from './twilio/twiml.js';
 
@@ -30,6 +33,10 @@ export interface HttpDependencies {
   readonly dispatcher: MissionDispatcher;
   readonly broker: ConsultBroker;
   readonly latency: () => LatencySummary;
+  /** The browser-facing API and live view (ADR 0014, 0015). */
+  readonly web?: WebApiDependencies;
+  /** Built web app to serve (apps/web/dist), if present. */
+  readonly webDist?: string;
   readonly logger: Logger;
   readonly settings: HttpSettings;
 }
@@ -50,7 +57,22 @@ export function createHttpApp(deps: HttpDependencies): Express {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 'loopback');
-  app.use(helmet());
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          // The Voice JS SDK signals and streams media through Twilio.
+          connectSrc: ["'self'", 'https://*.twilio.com', 'wss://*.twilio.com'],
+          mediaSrc: ["'self'", 'blob:', 'https://*.twilio.com'],
+          imgSrc: ["'self'", 'data:'],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'"],
+          frameAncestors: ["'none'"],
+        },
+      },
+    }),
+  );
   app.use(express.urlencoded({ extended: false, limit: '32kb' }));
 
   /** Rejects webhook requests that Twilio did not sign with this account's auth token. */
@@ -99,7 +121,16 @@ export function createHttpApp(deps: HttpDependencies): Express {
       res.status(400).type('text/plain').send('CallSid is required');
       return;
     }
-    const plan = desk.answer({ callSid, from });
+    const language =
+      params['lang'] ?? (typeof req.query['lang'] === 'string' ? req.query['lang'] : undefined);
+    const plan = desk.answer({
+      callSid,
+      from,
+      ...(params['To'] === undefined ? {} : { to: params['To'] }),
+      ...(params['Direction'] === undefined ? {} : { direction: params['Direction'] }),
+      ...(language === undefined ? {} : { language }),
+    });
+    deps.web?.voiceConversations.record(from, callSid);
     logger.info({ callSid, from: maskPhone(from), plan: plan.kind }, 'incoming call');
     res.type('text/xml').send(twiml(plan));
   });
@@ -158,7 +189,20 @@ export function createHttpApp(deps: HttpDependencies): Express {
     res.type('text/xml').send(hangupTwiml());
   });
 
+  if (deps.web !== undefined) registerWebApi(app, deps.web);
+  serveWebApp(app, deps.webDist);
   return app;
+}
+
+/** Serves the built web app, with the SPA fallback for its client-side routes. */
+function serveWebApp(app: Express, webDist: string | undefined): void {
+  if (webDist === undefined) return;
+  const root = resolve(webDist);
+  if (!existsSync(join(root, 'index.html'))) return;
+  app.use(express.static(root, { index: false, maxAge: '1h' }));
+  app.get(/^\/(?!api\/|twilio\/|healthz).*/u, (_req, res) => {
+    res.sendFile(join(root, 'index.html'));
+  });
 }
 
 /**

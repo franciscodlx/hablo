@@ -24,6 +24,8 @@ export interface SimulatorEndpoint {
 export interface DialOptions extends SimulatorEndpoint {
   readonly from: string;
   readonly to?: string;
+  /** Extra webhook parameters, like the custom `lang` a browser call sends. */
+  readonly params?: Readonly<Record<string, string>>;
 }
 
 export interface AnswerOptions extends SimulatorEndpoint {
@@ -91,6 +93,7 @@ export class SimulatedCall {
       To: options.to ?? '+15550001111',
       CallStatus: 'ringing',
       Direction: 'inbound',
+      ...options.params,
     };
     const xml = await call.post(`${options.publicBaseUrl ?? options.serverUrl}/twilio/voice`, params);
     const twiml = parseTwiml(xml);
