@@ -118,7 +118,11 @@ describe('decideDial', () => {
   const target = (targetPhone: string): Mission => ({ ...confirmed, targetPhone });
 
   it('dials the real target in live mode within the rules', () => {
-    expect(decideDial(confirmed, rules, { caller: 0, all: 0 })).toEqual({ ok: true, to: '+14155550134' });
+    expect(decideDial(confirmed, rules, { caller: 0, all: 0 })).toEqual({
+      ok: true,
+      to: '+14155550134',
+      keepsHours: true,
+    });
   });
 
   it('blocks self-calls, loops, other countries and callers over the daily limit', () => {
@@ -148,6 +152,7 @@ describe('decideDial', () => {
     expect(decideDial(target('+447700900123'), { ...rules, mode: 'demo' }, { caller: 99, all: 0 })).toEqual({
       ok: true,
       to: '+15550002222',
+      keepsHours: false,
     });
     expect(
       decideDial(confirmed, { ...rules, mode: 'demo', demoNumber: null }, { caller: 0, all: 0 }),
@@ -161,6 +166,7 @@ describe('decideDial', () => {
     expect(decideDial(confirmed, { ...rules, mode: 'simulated' }, { caller: 99, all: 0 })).toEqual({
       ok: true,
       to: '+14155550134',
+      keepsHours: false,
     });
   });
 
@@ -175,9 +181,20 @@ describe('decideDial', () => {
 
   it('keeps live calls for trusted callers and sends everyone else to the receptionist', () => {
     const trusted = { ...rules, trustedCallers: ['+525512345678'] };
-    expect(decideDial(confirmed, trusted, { caller: 0, all: 0 })).toEqual({ ok: true, to: '+14155550134' });
+    expect(decideDial(confirmed, trusted, { caller: 0, all: 0 })).toEqual({
+      ok: true,
+      to: '+14155550134',
+      keepsHours: true,
+    });
     const stranger: Mission = { ...confirmed, requesterPhone: 'client:hablo-web-0123456789ab' };
-    expect(decideDial(stranger, trusted, { caller: 0, all: 0 })).toEqual({ ok: true, to: '+15550002222' });
+    expect(decideDial(stranger, trusted, { caller: 0, all: 0 })).toEqual({
+      ok: true,
+      to: '+15550002222',
+      keepsHours: false,
+    });
+    expect(decideDial(confirmed, { ...trusted, businessHours: false }, { caller: 0, all: 0 })).toMatchObject({
+      keepsHours: false,
+    });
     expect(decideDial(stranger, { ...trusted, demoNumber: null }, { caller: 0, all: 0 })).toEqual({
       ok: false,
       reason: 'caller not allowed to place live calls',

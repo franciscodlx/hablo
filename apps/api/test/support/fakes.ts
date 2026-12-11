@@ -150,6 +150,13 @@ export class MemoryMissions implements MissionRepository {
         .reduce((sum, m) => sum + m.attempts, 0),
     );
   }
+  dueBefore(now: Date): Promise<readonly Mission[]> {
+    return Promise.resolve(
+      [...this.items.values()]
+        .filter((m) => m.status === 'scheduled' && (m.nextAttemptAt ?? '') <= now.toISOString())
+        .sort((a, b) => (a.nextAttemptAt ?? '').localeCompare(b.nextAttemptAt ?? '')),
+    );
+  }
 }
 
 /** Records outbound calls; fails on demand. */

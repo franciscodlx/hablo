@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { type RetryRules } from '../domain/retry-policy.js';
+
 /** Empty variables count as absent (`MUSE_API_KEY=` in a copied .env). */
 const optional = z
   .string()
@@ -55,6 +57,20 @@ const schema = z.object({
     .enum(['true', 'false'])
     .default('true')
     .transform((value) => value === 'true'),
+  /** Calls that span days (ADR 0021): tries per mission in total (1: never retry). */
+  RETRY_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(5).default(3),
+  /** Waits before the next try. Default: seconds in `simulated` (nothing real rings), 30/10 min otherwise. */
+  RETRY_AFTER_SECONDS: z.coerce.number().int().min(1).max(86_400).optional(),
+  RETRY_BUSY_SECONDS: z.coerce.number().int().min(1).max(86_400).optional(),
+  /** No try later than this after the caller said yes. */
+  RETRY_HORIZON_HOURS: z.coerce.number().int().min(1).max(168).default(72),
+  /** How often scheduled tries are checked. */
+  RETRY_POLL_SECONDS: z.coerce.number().int().min(1).max(300).default(15),
+  /** Live calls to real places wait for their business hours (weekdays 9:00–17:00 local). */
+  OUTBOUND_BUSINESS_HOURS: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((value) => value === 'true'),
   /** Result summary by SMS when a mission ends (ADR 0012). */
   SMS_ENABLED: z
     .enum(['true', 'false'])
@@ -75,6 +91,8 @@ const schema = z.object({
   TWILIO_TWIML_APP_SID: optional,
   /** "Call me": the access code judges type on the page. Empty: disabled. */
   CALL_ME_CODE: optional,
+  /** Text calls one IP may start per 10 minutes (the E2E suite starts more from one machine). */
+  WEB_CALLS_PER_IP: z.coerce.number().int().min(1).max(100).default(5),
   /** "Call me" calls per 24 hours across everyone (ADR 0017). */
   CALL_ME_DAILY_LIMIT: z.coerce.number().int().min(1).max(500).default(30),
 
@@ -95,7 +113,11 @@ const schema = z.object({
   MUSE_MAX_COMPLETION_TOKENS: z.coerce.number().int().min(50).max(4000).default(400),
 });
 
-export type Config = z.infer<typeof schema> & { readonly llm: 'muse' | 'rules' };
+export type Config = z.infer<typeof schema> & {
+  readonly llm: 'muse' | 'rules';
+  /** Retry rules resolved from the RETRY_* settings and the mode (ADR 0021). */
+  readonly retry: RetryRules;
+};
 
 export class ConfigError extends Error {
   constructor(readonly problems: readonly string[]) {
@@ -148,11 +170,25 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     if (config.OUTBOUND_MODE === 'live' && config.LIVE_TRUSTED_CALLERS.length === 0)
       problems.push('production with OUTBOUND_MODE=live requires LIVE_TRUSTED_CALLERS (ADR 0017)');
   }
+  const simulated = config.OUTBOUND_MODE === 'simulated';
+  const retry: RetryRules = {
+    maxAttempts: config.RETRY_MAX_ATTEMPTS,
+    afterSeconds: config.RETRY_AFTER_SECONDS ?? (simulated ? 30 : 1800),
+    busySeconds: config.RETRY_BUSY_SECONDS ?? (simulated ? 15 : 600),
+    horizonHours: config.RETRY_HORIZON_HOURS,
+  };
+  // Real places must not be called again within minutes (ADR 0021).
+  if (config.NODE_ENV === 'production' && config.OUTBOUND_MODE === 'live') {
+    if (retry.afterSeconds < 600)
+      problems.push('production with OUTBOUND_MODE=live requires RETRY_AFTER_SECONDS >= 600');
+    if (retry.busySeconds < 300)
+      problems.push('production with OUTBOUND_MODE=live requires RETRY_BUSY_SECONDS >= 300');
+  }
   if (config.PRESENTER_KEY !== undefined && config.PRESENTER_KEY.length < 16)
     problems.push('PRESENTER_KEY must have at least 16 characters');
   if (config.CALL_ME_CODE !== undefined && config.CALL_ME_CODE.length < 6)
     problems.push('CALL_ME_CODE must have at least 6 characters');
   if (problems.length > 0) throw new ConfigError(problems);
 
-  return { ...config, PUBLIC_BASE_URL: config.PUBLIC_BASE_URL.replace(/\/+$/u, ''), llm };
+  return { ...config, PUBLIC_BASE_URL: config.PUBLIC_BASE_URL.replace(/\/+$/u, ''), llm, retry };
 }

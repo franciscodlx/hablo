@@ -29,6 +29,8 @@ export interface WebApiDependencies {
   readonly insights?: () => Promise<{ readonly missions: MissionInsights; readonly calls: LatencySummary }>;
   /** Browser identity → its latest conversation, filled by the voice webhook. */
   readonly voiceConversations: VoiceConversations;
+  /** Calls one IP may start (text calls, voice tokens) per 10 minutes. Default 5. */
+  readonly callsPerIp?: number;
   readonly now?: () => number;
 }
 
@@ -59,7 +61,7 @@ const languageSchema = z
  */
 export function registerWebApi(app: Express, deps: WebApiDependencies): void {
   const now = deps.now ?? Date.now;
-  const startLimit = new SlidingWindowLimiter(5, 10 * MINUTE);
+  const startLimit = new SlidingWindowLimiter(deps.callsPerIp ?? 5, 10 * MINUTE);
   const lineLimit = new SlidingWindowLimiter(60, MINUTE);
   const tokenLimit = new SlidingWindowLimiter(10, 10 * MINUTE);
   const json = express.json({ limit: '8kb' });

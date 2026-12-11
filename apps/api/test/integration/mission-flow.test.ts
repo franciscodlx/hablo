@@ -64,7 +64,8 @@ interface Harness {
 }
 
 async function start(
-  scenario: (request: PlaceCallRequest) => AnswerScenario = () => 'human',
+  /** Absent: the server's own (the clinic answers, except its busy line on the first try). */
+  scenario?: (request: PlaceCallRequest) => AnswerScenario,
   env: NodeJS.ProcessEnv = {},
 ): Promise<Harness> {
   const lines: Line[] = [];
@@ -72,7 +73,7 @@ async function start(
   server = await startLocalServer({
     env,
     wait: instant,
-    scenario,
+    ...(scenario === undefined ? {} : { scenario }),
     holdMs: 5000,
     onLine: (placed, line) => lines.push({ ...line, leg: placed.leg as OutboundLeg }),
     onSms: (message) => sms.push(message),
@@ -157,7 +158,9 @@ describe('a whole mission through the simulated phone network', () => {
   });
 
   it('hangs up on an answering machine, then tells Ana by SMS and callback', async () => {
-    const { local, sms, lines } = await start((placed) => (placed.leg === 'mission' ? 'machine' : 'human'));
+    const { local, sms, lines } = await start((placed) => (placed.leg === 'mission' ? 'machine' : 'human'), {
+      RETRY_MAX_ATTEMPTS: '1',
+    });
     await intake(local);
     expect(await settled(local)).toMatchObject({ status: 'failed', failure: 'voicemail' });
     expect(sms[0]?.body).toBe(
@@ -172,10 +175,39 @@ describe('a whole mission through the simulated phone network', () => {
     ['busy', 'busy'],
     ['no-answer', 'no-answer'],
   ] as const)('reports %s from the status callback', async (scenario, failure) => {
-    const { local } = await start((placed) => (placed.leg === 'mission' ? scenario : 'human'));
+    const { local } = await start((placed) => (placed.leg === 'mission' ? scenario : 'human'), {
+      RETRY_MAX_ATTEMPTS: '1',
+    });
     await intake(local);
     expect(await settled(local)).toMatchObject({ status: 'failed', failure });
   });
+
+  it('finds the clinic busy, tries again and gets through (ADR 0021)', async () => {
+    const { local, sms, lines } = await start(undefined, {
+      RETRY_BUSY_SECONDS: '1',
+      RETRY_POLL_SECONDS: '1',
+    });
+    const { call } = await SimulatedCall.dial({
+      serverUrl: local.url,
+      authToken: local.authToken,
+      from: '+525512345678',
+    });
+    await call.say(
+      `Hola, soy Ana Ruiz. Llama a la clínica Sunrise al ${DEMO_CLINIC.busyLine} para una cita.`,
+      'es-MX',
+    );
+    await call.say('Sí', 'es-MX');
+    await call.say('No, gracias', 'es-MX');
+    await call.closed;
+
+    const mission = await settled(local, 20_000);
+    expect(mission).toMatchObject({ status: 'completed', attempts: 2, outcome: { status: 'achieved' } });
+    expect(sms[0]?.body).toMatch(
+      /^Hablo: todavía no pude hablar con la clínica Sunrise \(la línea estaba ocupada\)\. Lo vuelvo a intentar el /u,
+    );
+    expect(sms).toHaveLength(2);
+    expect(of(lines, 'mission').some((line) => line.text.includes('an AI assistant'))).toBe(true);
+  }, 30_000);
 
   it('skips the SMS when it is disabled, and still calls back', async () => {
     const { local, sms, lines } = await start(() => 'human', { SMS_ENABLED: 'false' });

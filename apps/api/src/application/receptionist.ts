@@ -13,6 +13,11 @@ export const DEMO_CLINIC = {
   greeting: 'Thank you for calling Sunrise Family Clinic. For appointments, press 1. For billing, press 2.',
   maya: 'Sunrise Family Clinic, this is Maya speaking. How can I help you?',
   slots: ['Tuesday at 9:00 AM', 'Tuesday at 11:30 AM', 'Thursday at 10:30 AM', 'Friday at 4:00 PM'],
+  /**
+   * Simulated network only: the clinic's busy line. The first try of each mission finds it busy, the next
+   * one gets through, so the showcase can show a call that is tried again (ADR 0021).
+   */
+  busyLine: '+14155550199',
 } as const;
 
 export function receptionistPrompt(now: Date): string {

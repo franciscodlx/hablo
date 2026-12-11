@@ -28,6 +28,9 @@ export interface MissionView {
   readonly consults: readonly { readonly question: string; readonly status: string }[];
   readonly failure: string | null;
   readonly notified: boolean;
+  /** Tries so far, and when the next one is (ADR 0021). */
+  readonly attempts: number;
+  readonly nextAttemptAt: string | null;
 }
 
 export type LiveEvent =
@@ -76,6 +79,8 @@ export function missionView(mission: Mission): MissionView {
     consults: mission.consults.map((consult) => ({ question: consult.question, status: consult.status })),
     failure: mission.failure,
     notified: mission.notifiedAt !== null,
+    attempts: mission.attempts,
+    nextAttemptAt: mission.nextAttemptAt ?? null,
   };
 }
 

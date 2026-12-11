@@ -9,6 +9,7 @@ import { CallMe } from '../application/call-me.js';
 import { ConsultBroker } from '../application/consult-broker.js';
 import { LiveMissionRepository } from '../application/live-missions.js';
 import { MissionDispatcher } from '../application/mission-dispatcher.js';
+import { DEMO_CLINIC } from '../application/receptionist.js';
 import {
   type LanguageModel,
   type Logger,
@@ -61,6 +62,11 @@ export interface Container {
   readonly http: HttpDependencies;
   readonly missions: MissionRepository;
   readonly logger: Logger;
+  /**
+   * Dials scheduled tries when due (ADR 0021), every RETRY_POLL_SECONDS, except while draining (the
+   * next process takes them). Returns the function that stops it.
+   */
+  startRetrySweep(): () => void;
   close(): void;
 }
 
@@ -146,7 +152,9 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
         dailyLimit: config.OUTBOUND_DAILY_LIMIT,
         globalDailyLimit: config.OUTBOUND_GLOBAL_DAILY_LIMIT,
         ...(config.LIVE_TRUSTED_CALLERS.length === 0 ? {} : { trustedCallers: config.LIVE_TRUSTED_CALLERS }),
+        businessHours: config.OUTBOUND_BUSINESS_HOURS,
       },
+      retry: config.retry,
       from: config.TWILIO_PHONE_NUMBER ?? '+15550001111',
       answerUrl: outboundUrl(OUTBOUND_PATH),
       statusCallbackUrl: outboundUrl(OUTBOUND_STATUS_PATH),
@@ -218,6 +226,18 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
   return {
     logger: log,
     missions,
+    startRetrySweep: () => {
+      const timer = setInterval(() => {
+        if (frontDesk.isDraining) return;
+        void dispatcher.dialDue().catch((error: unknown) => {
+          log.error({ err: error instanceof Error ? error.message : String(error) }, 'retry sweep failed');
+        });
+      }, config.RETRY_POLL_SECONDS * 1000);
+      timer.unref();
+      return () => {
+        clearInterval(timer);
+      };
+    },
     http: {
       desk: frontDesk,
       dispatcher,
@@ -230,6 +250,7 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
         access: new HmacLiveAccess(secret),
         logger: log,
         voiceConversations: new VoiceConversations(),
+        callsPerIp: config.WEB_CALLS_PER_IP,
         insights: async () => ({
           missions: summarizeMissions(await missions.recent(1000)),
           calls: latency.summary(),
@@ -289,10 +310,22 @@ function phoneLine(
     openCallee,
     ...(webPhone === undefined ? {} : { takeOver: (request, call) => webPhone.adopt(request, call) }),
     logger,
-    ...(overrides.scenario === undefined ? {} : { scenario: overrides.scenario }),
+    scenario: overrides.scenario ?? busyLineOnce(),
     ...(overrides.onLine === undefined ? {} : { onLine: overrides.onLine }),
     ...(overrides.onSms === undefined ? {} : { onSms: overrides.onSms }),
     ...(overrides.holdMs === undefined ? {} : { holdMs: overrides.holdMs }),
   });
   return { caller: network, messenger: config.SMS_ENABLED ? network : undefined };
+}
+
+/** The demo clinic's busy line (simulated network): busy on the first try of each mission (ADR 0021). */
+function busyLineOnce(): (request: PlaceCallRequest) => AnswerScenario {
+  const tried = new Set<string>();
+  return (request) => {
+    if (request.leg !== 'mission' || request.to !== DEMO_CLINIC.busyLine) return 'human';
+    const missionId = new URL(request.answerUrl).searchParams.get('mission') ?? '';
+    if (tried.has(missionId)) return 'human';
+    tried.add(missionId);
+    return 'busy';
+  };
 }

@@ -524,6 +524,9 @@ textarea {
 .status--failed {
   border-color: var(--danger) !important;
 }
+.status--scheduled {
+  border-style: dashed !important;
+}
 .facts {
   display: grid;
   grid-template-columns: auto 1fr;

@@ -10,6 +10,7 @@ import {
   reviseMission,
 } from '../../domain/mission.js';
 import { normalizePhone } from '../../domain/phone.js';
+import { whenWords } from '../../domain/phrases.js';
 import { type CallerMemory, type Clock, type IdGenerator, type MissionRepository } from '../ports.js';
 import { endCallTool, languageSchema, setLanguageTool } from './common-tools.js';
 import { type Tool, type ToolContext, type ToolOutcome } from './tool.js';
@@ -30,6 +31,8 @@ export interface IntakeDependencies {
   readonly clock: Clock;
   /** Returning callers (ADR 0019). Absent: Hablo remembers nobody. */
   readonly memory?: CallerMemory;
+  /** When the first try will be made: `null` now, or when the place opens (ADR 0021). */
+  readonly dispatcher?: { firstTryAt(mission: Mission): Date | null };
 }
 
 export interface IntakeOptions {
@@ -151,6 +154,13 @@ export function intakeTools(
       }
       const confirmed = confirmMission(mission, deps.clock.now());
       await deps.missions.save(confirmed);
+      const opens = deps.dispatcher?.firstTryAt(confirmed) ?? null;
+      if (opens !== null) {
+        const when = whenWords(context.language, opens, context.callerPhone, confirmed.targetPhone);
+        return {
+          content: `Confirmed (mission ${confirmed.id}), but ${confirmed.targetName} is closed right now.\nOpens: ${when}\nTell the caller, in their language, that you will call them when they open (say when), send a text then, and call them back at this number with the result. Ask if there is anything else.`,
+        };
+      }
       return {
         content: `Confirmed (mission ${confirmed.id}). Tell the caller, in their language, that you will call ${confirmed.targetName} now and call them back at this number with the result, and ask if there is anything else.`,
       };

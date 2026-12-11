@@ -27,6 +27,9 @@ confirmed _mission_, then makes the outbound call in the target's language and r
   learned when a mission ends, never from the conversation; `forget_me` always available.
 - Evals (ADR 0020): `pnpm eval` (rules, free; also a gate in `test/integration/evals.test.ts`).
   `pnpm eval --model=muse` costs tokens: only when the owner asks. Insights: `/insights?key=PRESENTER_KEY`.
+- Retries (ADR 0021): busy/no-answer/voicemail → `scheduled` → tried again by the sweep
+  (`MissionDispatcher.dialDue`); live calls wait for business hours (`domain/business-hours.ts`). Simulated
+  busy line for demos/E2E: `+1 415 555 0199` (busy on the first try). Evals run with `RETRY_MAX_ATTEMPTS=1`.
 - Submission (English): `docs/SUBMISSION.md` (Devpost text, placeholders `{{PHONE_NUMBER}}`, `{{CALL_ME_CODE}}`,
   `{{VIDEO_URL}}`), `docs/VIDEO.md` (script), `docs/architecture.svg/.png`, `pnpm screenshots` → `docs/screenshots/`.
 - Port 7310 (API), 7318 (container smoke). Secrets only in `.env` (gitignored): never print their values.

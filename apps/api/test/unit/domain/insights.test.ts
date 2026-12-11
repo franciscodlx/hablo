@@ -33,16 +33,17 @@ describe('summarizeMissions (ADR 0020)', () => {
       }),
       ended({ status: 'failed', failure: 'busy' }),
       ended({ status: 'failed', failure: 'blocked: country not allowed', attempts: 0 }),
-      ended({ status: 'failed', failure: 'busy', requesterLanguage: 'en-US' }),
+      ended({ status: 'failed', failure: 'busy', requesterLanguage: 'en-US', attempts: 3 }),
+      ended({ status: 'scheduled', failure: 'no-answer', nextAttemptAt: '2026-12-11T17:00:00Z' }),
       { ...base },
     ]);
     expect(insights).toEqual({
-      missions: 5,
-      byStatus: { draft: 1, confirmed: 0, calling: 0, completed: 1, failed: 3, cancelled: 0 },
+      missions: 6,
+      byStatus: { draft: 1, confirmed: 0, scheduled: 1, calling: 0, completed: 1, failed: 3, cancelled: 0 },
       outcomes: { achieved: 1, partial: 0, not_achieved: 0, needs_caller: 0 },
       successRate: 0.25,
       languagePairs: [
-        { pair: 'es-MX → en-US', count: 2 },
+        { pair: 'es-MX → en-US', count: 3 },
         { pair: 'en-US → en-US', count: 1 },
       ],
       failures: [
@@ -51,6 +52,7 @@ describe('summarizeMissions (ADR 0020)', () => {
       ],
       consults: { asked: 1, answered: 1 },
       remembered: 1,
+      retries: { retried: 1, reachedLater: 0, waiting: 1 },
     });
     expect(JSON.stringify(insights)).not.toContain('+52');
     expect(summarizeMissions([]).successRate).toBeNull();

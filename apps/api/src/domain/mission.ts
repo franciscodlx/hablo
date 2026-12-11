@@ -7,10 +7,14 @@ import { isE164 } from './phone.js';
  * dials the target (`calling`) and the call ends `completed` with an outcome, or `failed` (ADR 0009).
  *
  *   draft ──confirm──▶ confirmed ──dial──▶ calling ──outcome──▶ completed
- *     │                    │                  └──no answer/busy/voicemail──▶ failed
- *     └──────cancel────────┴──▶ cancelled
+ *     │                    │                  ├──no answer/busy/voicemail──▶ failed
+ *     └──────cancel────────┴──▶ cancelled      └──…with tries left──▶ scheduled ──due──▶ calling
+ *
+ * A call that cannot reach anyone yet (no answer, busy, voicemail, or the place is closed) is `scheduled`
+ * for another try at business hours, up to a limit (ADR 0021).
  */
-export type MissionStatus = 'draft' | 'confirmed' | 'calling' | 'completed' | 'failed' | 'cancelled';
+export type MissionStatus =
+  'draft' | 'confirmed' | 'scheduled' | 'calling' | 'completed' | 'failed' | 'cancelled';
 
 /** How the outbound call went, reported by the agent that made it. */
 export type OutcomeStatus = 'achieved' | 'partial' | 'not_achieved' | 'needs_caller';
@@ -64,6 +68,8 @@ export interface Mission extends MissionDraft {
   readonly notifiedAt: string | null;
   /** The intake came from a verified caller ID: the result may go to their memory (ADR 0019). */
   readonly rememberCaller?: boolean;
+  /** When a `scheduled` mission is dialed again (ADR 0021); absent otherwise. */
+  readonly nextAttemptAt?: string;
 }
 
 export interface Consult {
@@ -154,17 +160,19 @@ export function confirmMission(mission: Mission, now: Date): Mission {
 
 export function cancelMission(mission: Mission): Mission {
   if (mission.status === 'cancelled') return mission;
-  if (mission.status !== 'draft' && mission.status !== 'confirmed')
+  if (mission.status !== 'draft' && mission.status !== 'confirmed' && mission.status !== 'scheduled')
     throw new MissionError([`a ${mission.status} mission cannot be cancelled`]);
-  return { ...mission, status: 'cancelled' };
+  const { nextAttemptAt: _dropped, ...rest } = mission;
+  return { ...rest, status: 'cancelled' };
 }
 
-/** Hablo starts dialing the target. */
+/** Hablo starts dialing the target: the first try, or a scheduled one. */
 export function startCalling(mission: Mission, now: Date): Mission {
-  if (mission.status !== 'confirmed')
+  if (mission.status !== 'confirmed' && mission.status !== 'scheduled')
     throw new MissionError([`a ${mission.status} mission cannot be dialed`]);
+  const { nextAttemptAt: _dropped, ...rest } = mission;
   return {
-    ...mission,
+    ...rest,
     status: 'calling',
     attempts: mission.attempts + 1,
     outboundCallSid: null,
@@ -204,9 +212,35 @@ export function recordOutcome(mission: Mission, outcome: MissionOutcome, now: Da
 /** The call could not be made or ended without an outcome. A completed mission keeps its outcome. */
 export function failMission(mission: Mission, reason: string, now: Date): Mission {
   if (mission.status === 'completed' || mission.status === 'failed') return mission;
-  if (mission.status !== 'calling' && mission.status !== 'confirmed')
+  if (mission.status !== 'calling' && mission.status !== 'confirmed' && mission.status !== 'scheduled')
     throw new MissionError([`a ${mission.status} mission cannot fail`]);
-  return { ...mission, status: 'failed', failure: reason, finishedAt: now.toISOString() };
+  const { nextAttemptAt: _dropped, ...rest } = mission;
+  return { ...rest, status: 'failed', failure: reason, finishedAt: now.toISOString() };
+}
+
+/**
+ * Nobody could be reached yet (`reason`: `no-answer`, `busy`, `voicemail`, `closed`…): try again at
+ * `at` (ADR 0021). The reason stays in `failure` so the caller can be told why.
+ */
+export function scheduleRetry(mission: Mission, reason: string, at: Date): Mission {
+  if (mission.status !== 'calling' && mission.status !== 'confirmed' && mission.status !== 'scheduled')
+    throw new MissionError([`a ${mission.status} mission cannot be scheduled`]);
+  return {
+    ...mission,
+    status: 'scheduled',
+    failure: reason,
+    outboundCallSid: null,
+    nextAttemptAt: at.toISOString(),
+  };
+}
+
+/** A scheduled mission whose time has come. */
+export function isDue(mission: Mission, now: Date): boolean {
+  return (
+    mission.status === 'scheduled' &&
+    mission.nextAttemptAt !== undefined &&
+    Date.parse(mission.nextAttemptAt) <= now.getTime()
+  );
 }
 
 /** Hablo puts the target on hold and asks the caller a question (ADR 0011). One open question at a time. */

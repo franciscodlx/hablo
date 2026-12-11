@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  nextTryText,
   activeCallerLine,
   emptyLive,
   legLanguage,
@@ -92,5 +93,18 @@ describe('live view model', () => {
         outcome: { status: 'needs_caller', summary: '', callerSummary: '', details: [] },
       }),
     ).toBe('Needs you');
+  });
+
+  it('says when a scheduled mission tries again (ADR 0021)', () => {
+    const scheduled: MissionView = {
+      ...mission,
+      status: 'scheduled',
+      attempts: 1,
+      nextAttemptAt: '2026-12-14T17:00:00Z',
+    };
+    expect(nextTryText(scheduled)).toMatch(/^Monday,? \d{1,2}:00 [AP]M$/u);
+    expect(statusText(scheduled)).toBe('Waiting to try again');
+    expect(nextTryText(mission)).toBeNull();
+    expect(nextTryText({ ...scheduled, nextAttemptAt: 'nope' })).toBeNull();
   });
 });

@@ -101,6 +101,7 @@ function harness(rules: Partial<OutboundRules> = {}) {
       from: '+15550001111',
       answerUrl: (id, leg) => `https://h/outbound?mission=${id}&leg=${leg}`,
       statusCallbackUrl: (id, leg) => `https://h/status?mission=${id}&leg=${leg}`,
+      retry: { maxAttempts: 1, afterSeconds: 1800, busySeconds: 600, horizonHours: 72 },
       ringTimeoutSeconds: 20,
       timeLimitSeconds: 300,
       machineDetection: true,

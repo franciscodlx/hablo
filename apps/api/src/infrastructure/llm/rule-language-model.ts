@@ -59,11 +59,18 @@ export class RuleLanguageModel implements LanguageModel {
             `Entendido. Llamo a ${name} por ti. ¿Hago la llamada?`,
           );
         }
-        case 'confirm_mission':
+        case 'confirm_mission': {
+          const opens = /^Opens: (.+)$/mu.exec(last.content)?.[1];
+          if (opens !== undefined)
+            return say(
+              `Done. They're closed right now, so I'll call them when they open, ${opens}, and call you back with the result. Anything else?`,
+              `Listo. Ahorita están cerrados, así que les llamo cuando abran, el ${opens}, y te devuelvo la llamada con el resultado. ¿Algo más?`,
+            );
           return say(
             "Done. I'll call them now and call you back with the result. Anything else?",
             'Listo. Les llamo ahora y te devuelvo la llamada con el resultado. ¿Algo más?',
           );
+        }
         case 'end_call':
           return say('Goodbye!', '¡Hasta luego!');
         case 'forget_me':

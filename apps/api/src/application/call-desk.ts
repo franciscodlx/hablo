@@ -214,8 +214,13 @@ export class CallDesk {
         { missionId: mission.id, leg: call.leg, answeredBy: call.answeredBy },
         'outbound leg not connected',
       );
-      if (call.leg === 'mission')
-        await missions.save(failMission(mission, machine ? 'voicemail' : 'hablo-busy', clock.now()));
+      if (call.leg === 'mission') {
+        const reason = machine ? 'voicemail' : 'hablo-busy';
+        // Tried again later when there is a dispatcher (ADR 0021); otherwise the mission just fails.
+        if (this.deps.dispatcher === undefined)
+          await missions.save(failMission(mission, reason, clock.now()));
+        else await this.deps.dispatcher.tryFailed(mission.id, reason);
+      }
       if (call.leg === 'consult') await this.deps.broker?.unreachable(mission.id);
       return { kind: 'hangup' };
     }

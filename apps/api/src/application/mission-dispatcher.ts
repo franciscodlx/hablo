@@ -7,10 +7,18 @@ import {
   type Mission,
   MissionError,
   needsNotification,
+  scheduleRetry,
   startCalling,
 } from '../domain/mission.js';
-import { decideDial, decideFollowUp, type OutboundRules, startOfDay } from '../domain/outbound-policy.js';
-import { smsSummary } from '../domain/phrases.js';
+import {
+  decideDial,
+  decideFollowUp,
+  keepsHours,
+  type OutboundRules,
+  startOfDay,
+} from '../domain/outbound-policy.js';
+import { retrySms, smsSummary, whenWords } from '../domain/phrases.js';
+import { planFirstCall, planRetry, type RetryRules } from '../domain/retry-policy.js';
 import { type LiveFeed } from './live.js';
 import {
   type CallerMemory,
@@ -24,6 +32,8 @@ import {
 
 export interface DispatchSettings {
   readonly rules: OutboundRules;
+  /** Calls that span days (ADR 0021). */
+  readonly retry: RetryRules;
   /** Caller ID of outbound calls and SMS: Hablo's Twilio number. */
   readonly from: string;
   readonly answerUrl: (missionId: string, leg: OutboundLeg) => string;
@@ -48,6 +58,8 @@ const FAILURES: Readonly<Record<string, string>> = {
  * callback once the mission is over. Every dial passes the outbound policy first.
  */
 export class MissionDispatcher {
+  private sweeping = false;
+
   constructor(
     private readonly deps: {
       readonly missions: MissionRepository;
@@ -85,6 +97,16 @@ export class MissionDispatcher {
       return (await missions.findById(mission.id)) ?? failed;
     }
 
+    // A real place that is closed now gets its first (or next) try when it opens (ADR 0021).
+    const opening = planFirstCall(mission, now, settings.retry, decision.keepsHours);
+    if (opening === 'too-late') {
+      logger.info({ missionId: mission.id }, 'mission not dialed: closed beyond the horizon');
+      await missions.save(failMission(mission, 'closed', now));
+      await this.notify(mission.id);
+      return (await missions.findById(mission.id)) ?? mission;
+    }
+    if (opening !== null) return this.schedule(mission, 'closed', opening);
+
     const calling = startCalling(mission, now);
     await missions.save(calling);
     try {
@@ -105,6 +127,84 @@ export class MissionDispatcher {
       await missions.save(failed);
       await this.notify(mission.id);
       return (await missions.findById(mission.id)) ?? failed;
+    }
+  }
+
+  /** When the first try of a just-confirmed mission will be made: `null` now, or when the place opens. */
+  firstTryAt(mission: Mission): Date | null {
+    const { settings, clock } = this.deps;
+    const opening = planFirstCall(mission, clock.now(), settings.retry, keepsHours(mission, settings.rules));
+    return opening instanceof Date ? opening : null;
+  }
+
+  /**
+   * A try of the mission call reached nobody (`no-answer`, `busy`, `voicemail`, Hablo at capacity…):
+   * schedule another one if the retry rules allow it, otherwise the mission fails (ADR 0021). The caller
+   * is told the result when the call is over (`notify`), or gets an SMS saying when Hablo tries again.
+   */
+  async tryFailed(missionId: string, reason: string): Promise<Mission | null> {
+    const { missions, clock, logger, settings } = this.deps;
+    const mission = await missions.findById(missionId);
+    if (mission?.status !== 'calling') return mission;
+    const now = clock.now();
+    const plan = planRetry(mission, reason, now, settings.retry, keepsHours(mission, settings.rules));
+    if (plan.retry) return this.schedule(mission, reason, plan.at);
+    const failed = failMission(mission, reason, now);
+    await missions.save(failed);
+    logger.info({ missionId, reason, attempts: mission.attempts }, 'mission call ended without outcome');
+    return failed;
+  }
+
+  /**
+   * Dials every scheduled mission whose time has come. Called on a timer (`main/server.ts`); a sweep that
+   * is still running is not started again.
+   */
+  async dialDue(): Promise<number> {
+    if (this.sweeping) return 0;
+    this.sweeping = true;
+    try {
+      const due = await this.deps.missions.dueBefore(this.deps.clock.now());
+      for (const mission of due) {
+        try {
+          await this.dispatch(mission);
+        } catch (error) {
+          this.deps.logger.error({ missionId: mission.id, err: describe(error) }, 'scheduled try failed');
+        }
+      }
+      return due.length;
+    } finally {
+      this.sweeping = false;
+    }
+  }
+
+  private async schedule(mission: Mission, reason: string, at: Date): Promise<Mission> {
+    const scheduled = scheduleRetry(mission, reason, at);
+    await this.deps.missions.save(scheduled);
+    this.deps.logger.info(
+      { missionId: mission.id, reason, attempts: mission.attempts, at: at.toISOString() },
+      'mission try scheduled',
+    );
+    await this.announceRetry(scheduled, at);
+    return scheduled;
+  }
+
+  /** "I couldn't reach them yet; I'll try again Monday 9:00 AM": by SMS, and on the live view. */
+  private async announceRetry(mission: Mission, at: Date): Promise<void> {
+    const { messenger, settings, clock, logger } = this.deps;
+    if (messenger === undefined || mission.requesterPhone.startsWith('client:')) return;
+    if (!decideFollowUp(mission, settings.rules).ok) return;
+    const when = whenWords(mission.requesterLanguage, at, mission.requesterPhone, mission.targetPhone);
+    const body = retrySms(mission.requesterLanguage, mission, when);
+    try {
+      await messenger.sendSms({ to: mission.requesterPhone, from: settings.from, body });
+      this.deps.feed?.publish({
+        type: 'sms',
+        conversationId: mission.callSid,
+        body,
+        at: clock.now().toISOString(),
+      });
+    } catch (error) {
+      logger.error({ missionId: mission.id, err: describe(error) }, 'retry SMS not sent');
     }
   }
 
@@ -172,18 +272,26 @@ export class MissionDispatcher {
   }
 
   /**
-   * Twilio's status callback for any leg. A mission call that ends without an outcome fails; when the
-   * mission call is over, the caller is told the result.
+   * Twilio's status callback for any leg. A mission call that ends without an outcome is tried again
+   * later or fails (ADR 0021); when the mission is over, the caller is told the result. A late status of
+   * an earlier try (`callSid` not the current call) changes nothing.
    */
-  async onCallStatus(missionId: string, leg: OutboundLeg, callStatus: string): Promise<void> {
+  async onCallStatus(
+    missionId: string,
+    leg: OutboundLeg,
+    callStatus: string,
+    callSid?: string,
+  ): Promise<void> {
     const failure = FAILURES[callStatus];
     if (failure === undefined || leg !== 'mission') return;
     const mission = await this.deps.missions.findById(missionId);
     if (mission === null) return;
+    const stale =
+      callSid !== undefined && mission.outboundCallSid !== null && callSid !== mission.outboundCallSid;
+    if (stale) return;
     if (mission.status === 'calling') {
       try {
-        await this.deps.missions.save(failMission(mission, failure, this.deps.clock.now()));
-        this.deps.logger.info({ missionId, callStatus }, 'mission call ended without outcome');
+        await this.tryFailed(missionId, failure);
       } catch (error) {
         if (!(error instanceof MissionError)) throw error;
       }

@@ -31,7 +31,8 @@ Track 1: The Voice AI Agent
   **{{CALL_ME_CODE}}**.
 - **No phone needed:** https://hablo.franciscodlx.dev → _Call by typing_. The same agent, webhooks and
   relay socket, in text; the consult and the callback ring the browser tab. A live view shows both phone
-  lines side by side.
+  lines side by side. To see a retry, ask for **+1 415 555 0199**, the clinic's busy line: the first try
+  is busy, and Hablo tries again a few seconds later.
 - Code: https://github.com/franciscodlx/hablo (MIT).
 
 ## About the project
@@ -56,6 +57,11 @@ you know ("what's the date of birth?"), Hablo asks them to hold, **calls you on 
 language**, and carries your answer back. When it's done, you get a text and a call back with the result:
 "Your appointment is Tuesday at 9 AM, confirmation SF-4821."
 
+Real calls don't always connect the first time, so Hablo **doesn't give up after one ring**. A busy line,
+no answer or voicemail means it tries again later, at the other side's business hours, which it works
+out from the number's time zone. Ask at 11 PM and Hablo says: "They're closed now; I'll call when they
+open, Friday at 9." Each retry is texted to you, and the call back comes once, with the result.
+
 Call again and Hablo greets you by name: "Call the clinic again" is one sentence. It only remembers
 callers whose number the carrier verifies, says so out loud, and forgets you when you ask.
 
@@ -72,7 +78,9 @@ callers whose number the carrier verifies, says so out loud, and forgets you whe
   `confirm_mission`, `press_keys`, `wait_silently`, `ask_caller`, `report_outcome`, `forget_me`…).
   Tokens go straight to text-to-speech; reasoning effort stays minimal for a fast first word.
 - **Node 22 + TypeScript**, hexagonal architecture with ESLint-enforced layer boundaries, SQLite,
-  React 19 for the web app (WCAG 2.2 AA, checked with axe), 20 architecture decision records.
+  React 19 for the web app (WCAG 2.2 AA, checked with axe), 21 architecture decision records.
+- **Retries that survive restarts**: a scheduled try is a mission state in SQLite, swept by the server
+  on a timer; every try passes the same dial policy and daily limits again.
 - A **simulated phone network** plays Twilio's part (signed webhooks, the relay protocol, menus, hold,
   busy lines, voicemail) so the whole product runs, and is tested, without spending a minute.
 - **Production**: one hardened Docker image on a homelab behind its own Cloudflare Tunnel declared with
@@ -104,7 +112,8 @@ callers whose number the carrier verifies, says so out loud, and forgets you whe
 - Safety by construction: an explicit fresh "yes" enforced in code, the AI disclosure fixed in code,
   signed webhooks and relay handshakes, sealed caller memory (HMAC-keyed, AES-GCM) that only verified
   callers can use or erase.
-- 194 API tests (~97 % line coverage), Playwright + axe end to end on desktop and mobile.
+- 216 API tests, Playwright + axe end to end on desktop and mobile (including a busy clinic that
+  Hablo tries again until it answers).
 
 ### What we learned
 
@@ -115,7 +124,7 @@ more than any prompt trick.
 
 ### What's next for Hablo
 
-- Calls that span days: retries at business hours, and "call me back when they answer".
+- Let callers say when a place opens ("they open at 7") and cancel a scheduled call by calling back.
 - More languages as ConversationRelay voices allow, and a caller-chosen voice.
 - Partnerships with community organizations that already help immigrants and older adults with calls.
 

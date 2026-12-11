@@ -30,6 +30,7 @@ export class SqliteMissionRepository implements MissionRepository {
       );
       CREATE INDEX IF NOT EXISTS missions_call_sid ON missions (call_sid, created_at);
       CREATE INDEX IF NOT EXISTS missions_created_at ON missions (created_at);
+      CREATE INDEX IF NOT EXISTS missions_status ON missions (status);
     `);
   }
 
@@ -78,6 +79,17 @@ export class SqliteMissionRepository implements MissionRepository {
       )
       .get(requesterPhone, requesterPhone, since.toISOString()) as { dials: number };
     return Promise.resolve(row.dials);
+  }
+
+  dueBefore(now: Date): Promise<readonly Mission[]> {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM missions
+         WHERE status = 'scheduled' AND json_extract(payload, '$.nextAttemptAt') <= ?
+         ORDER BY json_extract(payload, '$.nextAttemptAt'), rowid`,
+      )
+      .all(now.toISOString()) as MissionRow[];
+    return Promise.resolve(rows.map(toMission));
   }
 
   close(): void {

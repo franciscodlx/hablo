@@ -15,12 +15,15 @@ export interface MissionInsights {
   readonly failures: readonly { readonly reason: string; readonly count: number }[];
   readonly consults: { readonly asked: number; readonly answered: number };
   readonly remembered: number;
+  /** Missions that needed more than one try, and how many of them got through in the end (ADR 0021). */
+  readonly retries: { readonly retried: number; readonly reachedLater: number; readonly waiting: number };
 }
 
 export function summarizeMissions(missions: readonly Mission[]): MissionInsights {
   const byStatus: Record<MissionStatus, number> = {
     draft: 0,
     confirmed: 0,
+    scheduled: 0,
     calling: 0,
     completed: 0,
     failed: 0,
@@ -61,6 +64,12 @@ export function summarizeMissions(missions: readonly Mission[]): MissionInsights
     failures: ranked(failures).map(([reason, count]) => ({ reason, count })),
     consults: { asked, answered },
     remembered: missions.filter((mission) => mission.rememberCaller === true).length,
+    retries: {
+      retried: missions.filter((mission) => mission.attempts > 1).length,
+      reachedLater: missions.filter((mission) => mission.attempts > 1 && mission.status === 'completed')
+        .length,
+      waiting: byStatus.scheduled,
+    },
   };
 }
 

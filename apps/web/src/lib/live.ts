@@ -27,7 +27,7 @@ export interface CallEvent {
 
 export interface MissionView {
   readonly id: string;
-  readonly status: 'draft' | 'confirmed' | 'calling' | 'completed' | 'failed' | 'cancelled';
+  readonly status: 'draft' | 'confirmed' | 'scheduled' | 'calling' | 'completed' | 'failed' | 'cancelled';
   readonly targetName: string;
   readonly targetPhone: string;
   readonly targetLanguage: LanguageCode;
@@ -42,6 +42,9 @@ export interface MissionView {
   readonly consults: readonly { readonly question: string; readonly status: string }[];
   readonly failure: string | null;
   readonly notified: boolean;
+  /** Tries so far, and when the next one is (ADR 0021). Absent from servers before it. */
+  readonly attempts?: number;
+  readonly nextAttemptAt?: string | null;
 }
 
 export type LiveEvent =
@@ -123,6 +126,7 @@ export const LEG_TITLES: Readonly<Record<Leg, string>> = {
 const STATUS_TEXT: Readonly<Record<MissionView['status'], string>> = {
   draft: 'Drafted — waiting for your yes',
   confirmed: 'Confirmed — Hablo will call when you hang up',
+  scheduled: 'Waiting to try again',
   calling: 'Hablo is on the phone',
   completed: 'Done',
   failed: 'Could not complete',
@@ -132,4 +136,14 @@ const STATUS_TEXT: Readonly<Record<MissionView['status'], string>> = {
 export function statusText(mission: MissionView): string {
   if (mission.status === 'completed' && mission.outcome?.status === 'needs_caller') return 'Needs you';
   return STATUS_TEXT[mission.status];
+}
+
+/** "Next try: Monday 9:00 AM": when a scheduled mission is dialed again, in the viewer's time (ADR 0021). */
+export function nextTryText(mission: MissionView, locale = 'en-US'): string | null {
+  if (mission.status !== 'scheduled' || mission.nextAttemptAt == null) return null;
+  const when = new Date(mission.nextAttemptAt);
+  if (Number.isNaN(when.getTime())) return null;
+  return new Intl.DateTimeFormat(locale, { weekday: 'long', hour: 'numeric', minute: '2-digit' }).format(
+    when,
+  );
 }

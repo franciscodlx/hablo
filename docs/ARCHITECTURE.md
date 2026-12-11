@@ -63,12 +63,14 @@ and `main` wires everything (ESLint enforces it).
    passes `decideDial` (mode, countries, self/loop, daily limit) and is marked `calling`.
 2. `OutboundCaller.placeCall`: Twilio REST in `demo`/`live`, `SimulatedPhoneNetwork` in `simulated`.
 3. The callee answers → `POST /twilio/outbound?mission=…` (signed). Machines are hung up on
-   (`failed: voicemail`); otherwise TwiML connects ConversationRelay **without** a welcome greeting and a
+   (`voicemail`, retried, step 5); otherwise TwiML connects ConversationRelay **without** a welcome greeting and a
    ticket with purpose `mission`.
 4. The mission session waits for the callee's first words, says the fixed AI-disclosure opening, and lets
    Muse continue with the goal. `report_outcome` completes the mission; `end_call` hangs up.
-5. `POST /twilio/outbound/status?mission=…` fails missions that ended without an outcome
-   (`busy`, `no-answer`, `failed`, `canceled`, `completed`).
+5. `POST /twilio/outbound/status?mission=…` ends tries that got no outcome (`busy`, `no-answer`,
+   `failed`, `canceled`, `completed`). `MissionDispatcher.tryFailed` schedules another try for `busy`,
+   `no-answer`, `voicemail` and `hablo-busy` while the retry rules allow it (`scheduled`, ADR 0021), or
+   fails the mission. A status whose `CallSid` is not the current try's is ignored.
 
 Session kinds, chosen by the ticket's purpose: `intake` (someone calls Hablo), the three outbound legs of
 a mission (`mission`, `consult`, `callback`, all on `/twilio/outbound?mission=…&leg=…`) and
@@ -123,6 +125,18 @@ caller ─▶ Twilio ─▶ Cloudflare edge ─▶ cloudflared (nitro-lab) ─�
   ends (`rememberMission`, pure). `SqliteCallerMemory` keys by HMAC and seals with AES-256-GCM.
 - `scripts/lib/evals.ts` runs `evals/cases.json` against fresh real servers and scores each case;
   `domain/insights.ts` aggregates missions for `/api/insights` (counts only).
+
+## Calls that span days (ADR 0021)
+
+- `domain/retry-policy.ts` (`planRetry`, `planFirstCall`) decides when to try again. It uses
+  `domain/business-hours.ts`: weekdays 9:00–16:45 in the number's time zone(s), unknown countries
+  always open. Hours apply only when `keepsHours` (a live call to the real place).
+- A closed place at the "yes": `confirm_mission` asks `MissionDispatcher.firstTryAt` and Hablo says when
+  it will call; `dispatch` stores the mission `scheduled` (`closed`) instead of dialing.
+- Every scheduled try texts the caller why and when (`retrySms`, caller's time zone). The callback and
+  final SMS come once, when the mission is over.
+- `Container.startRetrySweep` runs `MissionDispatcher.dialDue` every `RETRY_POLL_SECONDS`: due missions
+  from `MissionRepository.dueBefore`, never overlapping, not while draining.
 
 ## Latency
 

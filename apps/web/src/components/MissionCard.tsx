@@ -1,5 +1,5 @@
 import { LANGUAGE_LABELS } from '../lib/languages';
-import { type MissionView, statusText } from '../lib/live';
+import { type MissionView, nextTryText, statusText } from '../lib/live';
 
 const OUTCOME: Readonly<Record<NonNullable<MissionView['outcome']>['status'], string>> = {
   achieved: '✅ Achieved',
@@ -14,6 +14,7 @@ export function MissionCard(props: {
   readonly sms: readonly string[];
 }) {
   const { mission } = props;
+  const nextTry = mission === null ? null : nextTryText(mission);
   if (mission === null) {
     return (
       <section className="card mission" aria-labelledby="mission-title">
@@ -37,6 +38,18 @@ export function MissionCard(props: {
         <dd>{mission.targetPhone}</dd>
         <dt>Language there</dt>
         <dd>{LANGUAGE_LABELS[mission.targetLanguage].name}</dd>
+        {nextTry !== null && (
+          <>
+            <dt>Next try</dt>
+            <dd>{nextTry}</dd>
+          </>
+        )}
+        {(mission.attempts ?? 0) > 1 && (
+          <>
+            <dt>Tries</dt>
+            <dd>{mission.attempts}</dd>
+          </>
+        )}
       </dl>
       {mission.consults.length > 0 && (
         <>
@@ -64,7 +77,10 @@ export function MissionCard(props: {
         </div>
       )}
       {mission.failure !== null && mission.outcome === null && (
-        <p className="failure">Why: {mission.failure.replaceAll('-', ' ')}</p>
+        <p className="failure">
+          {mission.status === 'scheduled' ? 'Not yet: ' : 'Why: '}
+          {mission.failure.replaceAll('-', ' ')}
+        </p>
       )}
       {props.sms.map((body) => (
         <p key={body} className="sms" lang={mission.requesterLanguage}>

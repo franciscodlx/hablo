@@ -3,7 +3,8 @@
 Hablo is a voice AI agent you **call so that it makes a phone call for you**: to a clinic, a landlord, a
 school, a utility. You explain what you need in your own language, Hablo reads the plan back, and after
 your "yes" it calls them in _their_ language: it navigates the phone menu, holds, **calls you on a second
-line if they need something only you know**, and finally texts and calls you back with the result.
+line if they need something only you know**, and finally texts and calls you back with the result. Busy
+line, no answer, closed for the night? **It tries again at their business hours** and keeps you posted.
 
 Built for the **Twilio Voice AI Hackathon — Track 1: The Voice AI Agent**, on **Twilio ConversationRelay**,
 powered by **Meta Muse**.
@@ -17,11 +18,10 @@ powered by **Meta Muse**.
 people with speech or hearing difficulties, and anyone who dreads phone calls. Phone calls are still how
 most of the world gets things done, so they shouldn't be a barrier.
 
-> Status: **feature-complete (7 of 7)**: intake, outbound call, phone menus, live consult, result callback
->
-> - SMS, a web app to try it (by typing, from the browser, or "call me") with a live view of every line, a
->   hardened production image with toll-fraud guards, memory for returning callers, and evals.
->   See [Roadmap](#roadmap).
+> Status: **feature-complete (8 of 8)**: intake, outbound call, phone menus, live consult, result callback
+> and SMS, a web app to try it (by typing, from the browser, or "call me") with a live view of every line,
+> a hardened production image with toll-fraud guards, memory for returning callers, evals, and calls
+> that span days (retries at business hours). See [Roadmap](#roadmap).
 
 ```text
 📞 Ana calls Hablo
@@ -101,7 +101,12 @@ What works so far:
 - **Makes the call for you** ([ADR 0009](docs/adr/0009-outbound-mission-call.md)): waits for them to
   answer, **discloses it is an AI calling on your behalf (fixed in code)**, pursues the goal in their
   language within the limits you set, and records a structured outcome (`achieved`, `partial`,
-  `not_achieved`, `needs_caller` + details). Answering machines, busy lines and no-answers fail cleanly.
+  `not_achieved`, `needs_caller` + details). Never leaves a message on an answering machine.
+- **Doesn't give up after one ring** ([ADR 0021](docs/adr/0021-calls-that-span-days.md)): busy, no
+  answer or voicemail → it **tries again later**, up to 3 times within 3 days. Calls to real places wait
+  for **their business hours** (time zone from the number): ask at 11 PM and Hablo says "they're closed
+  now, I'll call when they open, Friday 9:00 AM". Each retry is texted to you with the reason and the
+  time, in your language and time zone; the callback comes once, with the result.
 - **Handles real phone systems** ([ADR 0013](docs/adr/0013-phone-menus-and-hold.md)): presses keys in
   phone menus, stays silent on hold, and never introduces itself to a recording.
 - **Asks you mid-call** ([ADR 0011](docs/adr/0011-live-consult-instead-of-conference.md)): when they need
@@ -199,6 +204,9 @@ See [`.env.example`](.env.example). Highlights:
 | `LIVE_TRUSTED_CALLERS`                                    | anyone (dev)         | Callers whose missions dial real targets; required for `live` in production.   |
 | `OUTBOUND_GLOBAL_DAILY_LIMIT` / `CALL_ME_DAILY_LIMIT`     | `50` / `30`          | Real dials per day across everyone (ADR 0017).                                 |
 | `OUTBOUND_MACHINE_DETECTION`                              | `true`               | Hang up on answering machines.                                                 |
+| `RETRY_MAX_ATTEMPTS` / `RETRY_HORIZON_HOURS`              | `3` / `72`           | Tries per mission, and how long after the "yes" they may go on (ADR 0021).     |
+| `RETRY_AFTER_SECONDS` / `RETRY_BUSY_SECONDS`              | `1800` / `600`       | Wait after no answer or voicemail / a busy line (seconds in `simulated`).      |
+| `OUTBOUND_BUSINESS_HOURS`                                 | `true`               | Live calls wait for weekdays 9:00–16:45 where they ring.                       |
 | `SMS_ENABLED`                                             | `true`               | Text the caller the result (US recipients need A2P 10DLC).                     |
 | `TWILIO_API_KEY_SID` / `_SECRET` / `TWILIO_TWIML_APP_SID` | —                    | Calls from the browser (Voice JS SDK).                                         |
 | `CALL_ME_CODE`                                            | —                    | Enables "call me" on the web page (demo/live).                                 |
@@ -228,16 +236,18 @@ deploy/                compose (hardened app + tunnel connector), deploy, contai
 
 ## Quality
 
-- 194 API tests (Vitest): domain, call session (barge-in, preemption, tool loops, quiet turns, keys, notes,
+- 216 API tests (Vitest): domain, call session (barge-in, preemption, tool loops, quiet turns, keys, notes,
   failures, time limit, lazy opening), tools, dispatcher and dial policy, consult broker, adapters (Muse,
   Twilio REST + SMS, SQLite), and full missions over HTTP + WebSocket through the simulated phone network:
   phone menu, live consult, unreachable caller, answering machines, busy, no-answer, SMS and callback;
+  retries at business hours (time zones, weekends, horizon, late statuses, the clinic's busy line);
   the web API with the live view over SSE; production config, toll-fraud guards and drain; caller
   memory (sealed storage, verified callers only, forget me). ~97 % line coverage.
 - Evals (`pnpm eval`, ADR 0020): scripted calls through the real server, scored on outcome, AI
   disclosure, each side's language, barge-in (tokens after the interrupt) and first-word latency. They
   gate `pnpm check` with the rule brain; `pnpm eval --model=muse` measures Muse with the same cases.
-- Playwright + axe (`pnpm e2e`, desktop and mobile): the whole mission driven from the browser, keypad,
+- Playwright + axe (`pnpm e2e`, desktop and mobile): the whole mission driven from the browser, a busy
+  clinic tried again until it answers, keypad,
   presenter view, and no WCAG 2.2 AA violations on any screen.
 - `pnpm container:smoke`: the production image refuses unsafe settings, runs hardened and completes a
   whole mission; CI (GitHub Actions through a shared hub) runs it with the checks, E2E and a secret scan.
@@ -253,6 +263,8 @@ deploy/                compose (hardened app + tunnel connector), deploy, contai
 6. ✅ **Memory & insight**: remember verified returning callers (sealed, forget on request), evals for outcomes, disclosure, languages, barge-in and latency, insights page.
 7. ✅ **Submission**: architecture diagram, screenshots (`pnpm screenshots`), Devpost write-up
    ([docs/SUBMISSION.md](docs/SUBMISSION.md)) and video script ([docs/VIDEO.md](docs/VIDEO.md)).
+8. ✅ **Calls that span days**: retries for busy lines, no answer and voicemail, business hours from the
+   number's time zone, "they're closed, I'll call when they open", SMS updates, the demo clinic's busy line.
 
 ## License
 

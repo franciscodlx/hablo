@@ -26,6 +26,8 @@ export interface OutboundRules {
   readonly trustedCallers?: readonly string[];
   /** Real dials (`demo` and `live`) per UTC day across all callers. Absent: no global cap. */
   readonly globalDailyLimit?: number;
+  /** Live calls to a real place wait for its business hours (ADR 0021). Absent: true. */
+  readonly businessHours?: boolean;
 }
 
 /** Dials already made today: by this mission's caller, and by everyone. */
@@ -37,8 +39,14 @@ export interface DialUsage {
 export type DialDecision =
   { readonly ok: true; readonly to: string } | { readonly ok: false; readonly reason: string };
 
-export function decideDial(mission: Mission, rules: OutboundRules, usage: DialUsage): DialDecision {
-  if (mission.status !== 'confirmed') return { ok: false, reason: `mission is ${mission.status}` };
+/** A dial to the mission's target. `keepsHours`: it rings at the real place, so it keeps its hours. */
+export type MissionDialDecision =
+  | { readonly ok: true; readonly to: string; readonly keepsHours: boolean }
+  | { readonly ok: false; readonly reason: string };
+
+export function decideDial(mission: Mission, rules: OutboundRules, usage: DialUsage): MissionDialDecision {
+  if (mission.status !== 'confirmed' && mission.status !== 'scheduled')
+    return { ok: false, reason: `mission is ${mission.status}` };
   const overGlobalCap = rules.globalDailyLimit !== undefined && usage.all >= rules.globalDailyLimit;
   if ((rules.mode === 'demo' || rules.mode === 'live') && overGlobalCap)
     return { ok: false, reason: 'global daily limit reached' };
@@ -46,16 +54,16 @@ export function decideDial(mission: Mission, rules: OutboundRules, usage: DialUs
     case 'off':
       return { ok: false, reason: 'outbound calls are disabled' };
     case 'simulated':
-      return { ok: true, to: mission.targetPhone };
+      return { ok: true, to: mission.targetPhone, keepsHours: false };
     case 'demo':
       return rules.demoNumber === null
         ? { ok: false, reason: 'no demo receptionist number configured' }
-        : { ok: true, to: rules.demoNumber };
+        : { ok: true, to: rules.demoNumber, keepsHours: false };
     case 'live': {
       if (rules.trustedCallers !== undefined && !rules.trustedCallers.includes(mission.requesterPhone))
         return rules.demoNumber === null
           ? { ok: false, reason: 'caller not allowed to place live calls' }
-          : { ok: true, to: rules.demoNumber };
+          : { ok: true, to: rules.demoNumber, keepsHours: false };
       const to = mission.targetPhone;
       if (to === mission.requesterPhone) return { ok: false, reason: 'the target is the caller' };
       if (rules.habloNumbers.includes(to)) return { ok: false, reason: 'the target is Hablo itself' };
@@ -63,9 +71,19 @@ export function decideDial(mission: Mission, rules: OutboundRules, usage: DialUs
         return { ok: false, reason: 'country not allowed' };
       if (isHighRiskDestination(to)) return { ok: false, reason: 'high-risk destination' };
       if (usage.caller >= rules.dailyLimit) return { ok: false, reason: 'daily call limit reached' };
-      return { ok: true, to };
+      return { ok: true, to, keepsHours: keepsHours(mission, rules) };
     }
   }
+}
+
+/**
+ * Whether the mission's calls ring at the real place, so they wait for its business hours (ADR 0021):
+ * live calls of callers allowed to make them. Demo and simulated calls reach a receptionist that never
+ * closes.
+ */
+export function keepsHours(mission: Mission, rules: OutboundRules): boolean {
+  if (rules.mode !== 'live' || rules.businessHours === false) return false;
+  return rules.trustedCallers === undefined || rules.trustedCallers.includes(mission.requesterPhone);
 }
 
 /** Start of the UTC day of `now`, for the daily limit. */

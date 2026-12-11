@@ -21,6 +21,8 @@ export interface Insights {
     readonly failures: readonly { readonly reason: string; readonly count: number }[];
     readonly consults: { readonly asked: number; readonly answered: number };
     readonly remembered: number;
+    /** ADR 0021. Absent from servers before it. */
+    readonly retries?: { readonly retried: number; readonly reachedLater: number; readonly waiting: number };
   };
   readonly calls: {
     readonly turns: number;

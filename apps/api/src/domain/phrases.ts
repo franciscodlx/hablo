@@ -1,3 +1,4 @@
+import { timeZonesFor } from './business-hours.js';
 import { type LanguageCode } from './language.js';
 
 /**
@@ -91,36 +92,41 @@ export function outboundOpening(language: LanguageCode, onBehalfOf: string | und
 /** Why a mission failed, in words for the caller. */
 function failureWords(language: LanguageCode, failure: string | null): string {
   const reason = failure ?? '';
-  const table: Readonly<Record<LanguageCode, readonly [string, string, string, string]>> = {
+  const table: Readonly<Record<LanguageCode, readonly [string, string, string, string, string]>> = {
     'en-US': [
       'nobody answered',
       'the line was busy',
       'it went to voicemail',
+      'they are closed right now',
       'the call could not be completed',
     ],
     'es-MX': [
       'nadie contestó',
       'la línea estaba ocupada',
       'entró el buzón de voz',
+      'están cerrados en este momento',
       'no se pudo completar la llamada',
     ],
     'pt-BR': [
       'ninguém atendeu',
       'a linha estava ocupada',
       'caiu na caixa postal',
+      'estão fechados agora',
       'não foi possível completar a ligação',
     ],
     'fr-FR': [
       "personne n'a répondu",
       'la ligne était occupée',
       'je suis tombé sur la messagerie',
+      'ils sont fermés en ce moment',
       "l'appel n'a pas pu aboutir",
     ],
   };
-  const [noAnswer, busy, voicemail, other] = table[language];
+  const [noAnswer, busy, voicemail, closed, other] = table[language];
   if (reason === 'no-answer') return noAnswer;
-  if (reason === 'busy') return busy;
+  if (reason === 'busy' || reason === 'hablo-busy') return busy;
   if (reason === 'voicemail') return voicemail;
+  if (reason === 'closed') return closed;
   return other;
 }
 
@@ -130,6 +136,8 @@ export interface MissionReport {
   readonly requesterName?: string;
   readonly outcome: { readonly callerSummary: string; readonly details: readonly string[] } | null;
   readonly failure: string | null;
+  /** Tries made so far (ADR 0021). */
+  readonly attempts?: number;
 }
 
 /** First words of the callback, fixed in code (ADR 0012). The model continues with the details. */
@@ -170,7 +178,7 @@ const SMS_LIMIT = 600;
 
 /** The SMS summary sent to the caller when the mission ends (ADR 0012). Plain text, no links. */
 export function smsSummary(language: LanguageCode, report: MissionReport): string {
-  const failed = failureWords(language, report.failure);
+  const failed = failureWords(language, report.failure) + triesWords(language, report.attempts ?? 0);
   const details = report.outcome?.details.slice(0, 3).join(' · ') ?? '';
   const result = report.outcome?.callerSummary;
   const lines: Readonly<Record<LanguageCode, string>> = {
@@ -197,7 +205,7 @@ export function smsSummary(language: LanguageCode, report: MissionReport): strin
 
 /** What to say on the callback when the mission failed: no model needed. */
 export function failureReport(language: LanguageCode, report: MissionReport): string {
-  const failed = failureWords(language, report.failure);
+  const failed = failureWords(language, report.failure) + triesWords(language, report.attempts ?? 0);
   switch (language) {
     case 'en-US':
       return `I'm sorry, I couldn't complete it: ${failed}. You can call me again anytime to retry.`;
@@ -207,5 +215,58 @@ export function failureReport(language: LanguageCode, report: MissionReport): st
       return `Sinto muito, não consegui: ${failed}. Pode me ligar de novo quando quiser para tentar outra vez.`;
     case 'fr-FR':
       return `Désolé, je n'ai pas pu aboutir : ${failed}. Vous pouvez me rappeler quand vous voulez pour réessayer.`;
+  }
+}
+
+/** ", after 3 tries": said only when Hablo tried more than once. */
+function triesWords(language: LanguageCode, attempts: number): string {
+  if (attempts < 2) return '';
+  switch (language) {
+    case 'en-US':
+      return `, after ${attempts} tries`;
+    case 'es-MX':
+      return `, después de ${attempts} intentos`;
+    case 'pt-BR':
+      return `, depois de ${attempts} tentativas`;
+    case 'fr-FR':
+      return `, après ${attempts} essais`;
+  }
+}
+
+/**
+ * A moment for the caller: weekday and time in their own time zone (or the place's, if their number does
+ * not say), always with the zone, so "9:00" is never ambiguous.
+ */
+export function whenWords(
+  language: LanguageCode,
+  at: Date,
+  callerPhone: string,
+  targetPhone: string,
+): string {
+  const timeZone = timeZonesFor(callerPhone)[0] ?? timeZonesFor(targetPhone)[0] ?? 'UTC';
+  return new Intl.DateTimeFormat(language, {
+    timeZone,
+    weekday: 'long',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  }).format(at);
+}
+
+/**
+ * The SMS sent when a try reached nobody and another one is scheduled (ADR 0021): why, and when Hablo
+ * tries again. The caller hears from Hablo again when it is done.
+ */
+export function retrySms(language: LanguageCode, report: MissionReport, when: string): string {
+  const why = failureWords(language, report.failure);
+  switch (language) {
+    case 'en-US':
+      return `Hablo: I couldn't reach ${report.targetName} yet (${why}). I'll try again ${when} and call you back with the result.`;
+    case 'es-MX':
+      return `Hablo: todavía no pude hablar con ${report.targetName} (${why}). Lo vuelvo a intentar el ${when} y te llamo con el resultado.`;
+    case 'pt-BR':
+      return `Hablo: ainda não consegui falar com ${report.targetName} (${why}). Tento de novo ${when} e te ligo com o resultado.`;
+    case 'fr-FR':
+      return `Hablo : je n'ai pas encore pu joindre ${report.targetName} (${why}). Je réessaie ${when} et je vous rappelle avec le résultat.`;
   }
 }

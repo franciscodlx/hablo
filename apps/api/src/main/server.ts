@@ -10,6 +10,8 @@ function main(): void {
   const server = createServer(createHttpApp(container.http));
   const wss = attachRelay(server, container.http);
 
+  const stopRetries = container.startRetrySweep();
+
   server.listen(config.PORT, () => {
     container.logger.info(
       {
@@ -31,6 +33,7 @@ function main(): void {
   const shutdown = (signal: string): void => {
     if (stopping) return;
     stopping = true;
+    stopRetries();
     container.http.desk.startDraining();
     container.logger.info(
       { signal, activeCalls: container.http.desk.activeCalls, drainSeconds: config.DRAIN_SECONDS },

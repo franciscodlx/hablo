@@ -50,6 +50,8 @@ export interface MissionRepository {
   recent(limit: number): Promise<readonly Mission[]>;
   /** Outbound dials made for missions of this caller (`null`: of everyone) since `since` (ADR 0009, 0017). */
   dialsSince(requesterPhone: string | null, since: Date): Promise<number>;
+  /** Scheduled missions whose next try is at or before `now`, oldest first (ADR 0021). */
+  dueBefore(now: Date): Promise<readonly Mission[]>;
 }
 
 /**

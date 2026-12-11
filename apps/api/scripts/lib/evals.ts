@@ -130,7 +130,8 @@ async function runCase(
 ): Promise<CaseResult> {
   const lines: Line[] = [];
   const local = await startLocalServer({
-    env: options.env ?? {},
+    // Evals judge one call: retries (ADR 0021) are covered by their own tests.
+    env: { RETRY_MAX_ATTEMPTS: '1', ...options.env },
     ...(options.model === undefined ? {} : { model: options.model }),
     holdMs: 5000,
     scenario: (request) => (request.leg === 'mission' ? evalCase.target : 'human'),

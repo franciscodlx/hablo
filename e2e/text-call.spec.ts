@@ -67,6 +67,33 @@ test('a whole mission by typing: menu, consult, booking, callback (ADR 0015)', a
   await expectAccessible(page);
 });
 
+test('the clinic is busy: Hablo says when it tries again, then gets through (ADR 0021)', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto('/');
+  await page.getByLabel('I speak').selectOption('es-MX');
+  await page.getByRole('button', { name: /Call by typing/u }).click();
+  await expect(yourLine(page)).toContainText('Hola, soy Hablo');
+  await say(page, 'Hola, soy Ana Ruiz. Llama a la clínica Sunrise al +1 415 555 0199 para una cita.');
+  await expect(yourLine(page)).toContainText('¿Hago la llamada?');
+  await say(page, 'Sí, por favor.');
+  await say(page, 'No, eso es todo, gracias.');
+
+  // First try: busy. The card says so, and when the next try is.
+  await expect(page.getByRole('status').filter({ hasText: 'Waiting to try again' })).toBeVisible();
+  await expect(page.getByText('Not yet: busy')).toBeVisible();
+  await expect(page.getByText('Next try')).toBeVisible();
+  await expectAccessible(page);
+
+  // Second try: Maya answers, asks for the date of birth, and the booking is made.
+  await expect(habloLine(page)).toContainText('an AI assistant calling on behalf of Ana Ruiz', {
+    timeout: 20_000,
+  });
+  await expect(yourLine(page)).toContainText('¿Cuál es tu fecha de nacimiento?', { timeout: 30_000 });
+  await say(page, 'Nací el 1 de febrero de 1960.');
+  await expect(page.getByRole('heading', { name: '✅ Achieved' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('definition').filter({ hasText: /^2$/u })).toBeVisible();
+});
+
 test('the keypad sends digits and hanging up ends the line', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: /Call by typing/u }).click();

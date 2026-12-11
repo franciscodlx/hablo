@@ -40,6 +40,7 @@ export async function startLocalServer(
   const container = buildContainer(config, overrides);
   server.on('request', createHttpApp(container.http));
   const wss = attachRelay(server, container.http);
+  const stopRetries = container.startRetrySweep();
 
   return {
     url,
@@ -47,6 +48,7 @@ export async function startLocalServer(
     container,
     config,
     close: async () => {
+      stopRetries();
       for (const client of wss.clients) client.terminate();
       await new Promise<void>((resolve) =>
         server.close(() => {

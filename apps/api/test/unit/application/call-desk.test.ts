@@ -72,6 +72,7 @@ function setup(
       from: '+15550001111',
       answerUrl: (id, leg) => `https://hablo.example/twilio/outbound?mission=${id}&leg=${leg}`,
       statusCallbackUrl: (id, leg) => `https://hablo.example/twilio/outbound/status?mission=${id}&leg=${leg}`,
+      retry: { maxAttempts: 1, afterSeconds: 1800, busySeconds: 600, horizonHours: 72 },
       ringTimeoutSeconds: 25,
       timeLimitSeconds: 600,
       machineDetection: true,

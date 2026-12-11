@@ -38,4 +38,8 @@ export class LiveMissionRepository implements MissionRepository {
   dialsSince(requesterPhone: string | null, since: Date): Promise<number> {
     return this.inner.dialsSince(requesterPhone, since);
   }
+
+  dueBefore(now: Date): Promise<readonly Mission[]> {
+    return this.inner.dueBefore(now);
+  }
 }

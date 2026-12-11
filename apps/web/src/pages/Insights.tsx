@@ -70,6 +70,15 @@ export function InsightsPage(props: { readonly presenterKey: string }) {
     ['First word, 95th percentile', ms(calls.firstTokenP95Ms)],
     ['Times callers talked over Hablo', calls.interruptions.toLocaleString('en-US')],
     ['Questions asked mid-call', `${missions.consults.answered} of ${missions.consults.asked} answered`],
+    [
+      'Reached on a later try',
+      missions.retries === undefined
+        ? '—'
+        : missions.retries.retried === 0
+          ? 'None needed'
+          : `${missions.retries.reachedLater} of ${missions.retries.retried} retried`,
+    ],
+    ['Waiting for another try', (missions.retries?.waiting ?? 0).toLocaleString('en-US')],
   ];
 
   return (
