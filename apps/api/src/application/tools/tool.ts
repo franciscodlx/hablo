@@ -16,6 +16,10 @@ export interface ToolEffects {
   readonly switchLanguage?: LanguageCode;
   /** End the call once the current reply has been spoken. */
   readonly endCall?: string;
+  /** Play DTMF tones on the line (phone menus, ADR 0013). */
+  readonly sendDigits?: string;
+  /** Staying silent is the right answer this turn (pressing keys, waiting on hold or for the caller). */
+  readonly quiet?: boolean;
 }
 
 export interface ToolOutcome {

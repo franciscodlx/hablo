@@ -1,4 +1,9 @@
 import { type Message } from '../../domain/conversation.js';
+import {
+  CALLBACK_HEADING,
+  CONSULT_HEADING,
+  SIMULATED_CALLER_HEADING,
+} from '../../application/follow-up-prompts.js';
 import { MISSION_BRIEF_HEADING } from '../../application/mission-prompt.js';
 import { type LanguageModel, type LlmEvent, type LlmRequest } from '../../application/ports.js';
 import { RECEPTIONIST_HEADING } from '../../application/receptionist.js';
@@ -9,7 +14,8 @@ import { RECEPTIONIST_HEADING } from '../../application/receptionist.js';
  * Deliberately simple:
  * - intake: one utterance with a name and a number becomes a draft, "yes" confirms, "no" ends the call;
  * - mission: states the goal, accepts the first slot offered, reports the booking, says goodbye;
- * - receptionist: offers two slots, books the one asked for, says goodbye.
+ * - receptionist: a phone menu, offers two slots, asks the date of birth, books, says goodbye;
+ * - consult / callback / simulated caller: ask, answer, report, say thanks.
  */
 export class RuleLanguageModel implements LanguageModel {
   constructor(private readonly tokenDelayMs = 0) {}
@@ -25,6 +31,9 @@ export class RuleLanguageModel implements LanguageModel {
   private decide(request: LlmRequest): LlmEvent[] {
     if (request.system.includes(MISSION_BRIEF_HEADING)) return missionRules(request);
     if (request.system.includes(RECEPTIONIST_HEADING)) return receptionistRules(request);
+    if (request.system.includes(CONSULT_HEADING)) return consultRules(request);
+    if (request.system.includes(CALLBACK_HEADING)) return callbackRules(request);
+    if (request.system.includes(SIMULATED_CALLER_HEADING)) return simulatedCallerRules(request);
     return this.intake(request);
   }
 
@@ -108,33 +117,114 @@ function lastWords(request: LlmRequest): { readonly role: string; readonly text:
   return { role: last.role, text: last.text };
 }
 
+const SPANISH_MONTHS: Readonly<Record<string, string>> = {
+  enero: 'January',
+  febrero: 'February',
+  marzo: 'March',
+  abril: 'April',
+  mayo: 'May',
+  junio: 'June',
+  julio: 'July',
+  agosto: 'August',
+  septiembre: 'September',
+  octubre: 'October',
+  noviembre: 'November',
+  diciembre: 'December',
+};
+
+const SPANISH_DAYS: Readonly<Record<string, string>> = {
+  monday: 'lunes',
+  tuesday: 'martes',
+  wednesday: 'miércoles',
+  thursday: 'jueves',
+  friday: 'viernes',
+  saturday: 'sábado',
+  sunday: 'domingo',
+};
+
+/** "1 de febrero de 1960" → "February 1, 1960": the rule brain's whole translation skill. */
+function englishDate(text: string): string {
+  const match = /(\d{1,2}) de (\p{L}+) de (\d{4})/u.exec(text);
+  const month = match === null ? undefined : SPANISH_MONTHS[(match[2] ?? '').toLowerCase()];
+  return match === null || month === undefined ? text : `${month} ${match[1] ?? ''}, ${match[3] ?? ''}`;
+}
+
+/** "Tuesday at 9:00 AM" → "el martes a las 9:00 AM". */
+function spanishSlot(slot: string): string {
+  const [day = '', time = ''] = slot.split(' at ');
+  return `el ${SPANISH_DAYS[day.toLowerCase()] ?? day} a las ${time}`;
+}
+
+function userTexts(request: LlmRequest): string[] {
+  return request.messages.flatMap((message) => (message.role === 'user' ? [message.text] : []));
+}
+
 /** Hablo calling the target on the caller's behalf. */
 function missionRules(request: LlmRequest): LlmEvent[] {
   const last = lastWords(request);
+  const name = /on behalf of (.+?), who speaks/u.exec(request.system)?.[1] ?? 'my client';
+  const callerSpanish = request.system.includes('who speaks Spanish');
   if (last.role === 'tool') {
-    return last.text === 'report_outcome'
-      ? [
+    switch (last.text) {
+      case 'report_outcome':
+        return [
           ...speak('Perfect, thank you so much for your help. Goodbye!'),
           toolCall('end_call', { reason: 'completed' }),
-        ]
-      : [];
+        ];
+      case 'ask_caller':
+        return [toolCall('wait_silently', {})];
+      default:
+        return [];
+    }
   }
-  const name = /on behalf of (.+?)\. You already/u.exec(request.system)?.[1] ?? 'my client';
-  const goal = /^Goal: (.+)$/mu.exec(request.system)?.[1]?.trim() ?? 'ask a quick question';
   const heard = last.role === 'user' ? last.text : '';
+  const askedCaller = hasToolResult(request.messages, 'ask_caller');
+  const answer = /^\[.+ answered your question ".*": (.+)\]$/u.exec(heard)?.[1];
+
+  if (/press 1/iu.test(heard) && /appointment/iu.test(heard))
+    return [toolCall('press_keys', { digits: '1' })];
+  if (answer !== undefined)
+    return speak(`Thank you for waiting. The date of birth is ${englishDate(answer)}.`);
+  if (/^\[.+ could not be reached/u.test(heard)) {
+    return [
+      ...speak(`I'm sorry, I couldn't reach ${name}. I'll ask them to call you back.`),
+      toolCall('report_outcome', {
+        status: 'needs_caller',
+        summary: "The clinic needs the patient's date of birth to confirm the booking.",
+        callerSummary: callerSpanish
+          ? 'La clínica necesita tu fecha de nacimiento para confirmar la cita.'
+          : 'The clinic needs your date of birth to confirm the booking.',
+        details: [],
+      }),
+    ];
+  }
+  if (/date of birth/iu.test(heard) && !askedCaller) {
+    return [
+      ...speak(`One moment please, let me check with ${name}.`),
+      toolCall('ask_caller', { question: "What is the patient's date of birth?" }),
+    ];
+  }
+  if (askedCaller && !userTexts(request).some((text) => text.startsWith('['))) {
+    return [toolCall('wait_silently', {})];
+  }
   if (/confirmation|all set|booked/iu.test(heard)) {
     const slot = SLOT.exec(heard)?.[1];
     const code = /SF-\d{4}/u.exec(heard)?.[0];
+    const codeText = code === undefined ? '' : `, confirmation ${code}`;
     return [
       toolCall('report_outcome', {
         status: 'achieved',
-        summary: `Booked ${slot ?? 'the appointment'}${code === undefined ? '' : `, confirmation ${code}`}.`,
-        details: [heard],
+        summary: `Booked ${slot ?? 'the appointment'}${codeText}.`,
+        callerSummary: callerSpanish
+          ? `Quedó tu cita ${slot === undefined ? '' : spanishSlot(slot)}${code === undefined ? '' : `, confirmación ${code}`}.`
+          : `Booked ${slot ?? 'the appointment'}${codeText}.`,
+        details: [slot, code].filter((detail): detail is string => detail !== undefined),
       }),
     ];
   }
   const slot = SLOT.exec(heard)?.[1];
   if (slot !== undefined) return speak(`${slot} works well. Please book it under ${name}.`);
+  const goal = /^Goal: (.+)$/mu.exec(request.system)?.[1]?.trim() ?? 'ask a quick question';
   const goalStated = request.messages.some(
     (message) => message.role === 'assistant' && message.text.startsWith("I'm calling to"),
   );
@@ -143,26 +233,95 @@ function missionRules(request: LlmRequest): LlmEvent[] {
   return speak('Could you tell me what is possible?');
 }
 
-/** The demo receptionist of the fictional clinic. */
+/** The demo receptionist of the fictional clinic, behind a phone menu. */
 function receptionistRules(request: LlmRequest): LlmEvent[] {
   const last = lastWords(request);
   if (last.role === 'tool') return [];
   const heard = last.text;
+  if (heard === '(pressed 1)')
+    return speak('Sunrise Family Clinic, this is Maya speaking. How can I help you?');
+  if (heard === '(pressed 2)') return speak('Billing is closed today. I can help you with appointments.');
   if (word(heard, 'goodbye|bye|adi[oó]s')) {
     return [
       ...speak("You're welcome. Have a great day, goodbye!"),
       toolCall('end_call', { reason: 'completed' }),
     ];
   }
-  const slot = SLOT.exec(heard)?.[1];
+  if (/one moment|check with|hold/iu.test(heard)) return speak("Sure, I'll hold.");
+  const everything = userTexts(request).join(' ');
+  const slot = SLOT.exec(heard)?.[1] ?? SLOT.exec(everything)?.[1];
+  const patient = /under (\p{Lu}\p{L}+(?: \p{Lu}\p{L}+)?)/u.exec(everything)?.[1] ?? 'your patient';
+  if (/date of birth is/iu.test(heard) && slot !== undefined) {
+    return speak(
+      `Thank you. You're all set: ${slot} for ${patient}. Your confirmation code is SF-4821. Anything else?`,
+    );
+  }
   if (slot !== undefined && /book|works|reserve/iu.test(heard)) {
-    const patient = /under (\p{Lu}\p{L}+(?: \p{Lu}\p{L}+)?)/u.exec(heard)?.[1] ?? 'your patient';
-    return speak(`You're all set: ${slot} for ${patient}. Your confirmation code is SF-4821. Anything else?`);
+    return speak(`Happy to. Since ${patient} is a new patient, I need the date of birth first.`);
   }
   if (/appointment|check-?up|book|cita/iu.test(heard)) {
     return speak('Sure. I have Tuesday at 9:00 AM or Thursday at 10:30 AM. Which works better?');
   }
   return speak('Of course. How can I help you today?');
+}
+
+/** Hablo asking the caller a question while the target holds (ADR 0011). */
+function consultRules(request: LlmRequest): LlmEvent[] {
+  const last = lastWords(request);
+  const spanish = request.system.includes('Speak Spanish');
+  if (last.role === 'tool') {
+    return last.text === 'relay_answer'
+      ? [
+          ...speak(
+            spanish
+              ? 'Gracias, se lo digo ahora mismo. ¡Hasta luego!'
+              : "Thanks, I'll pass it on right away. Bye!",
+          ),
+          toolCall('end_call', { reason: 'completed' }),
+        ]
+      : [];
+  }
+  const asked = request.messages.some(
+    (message) => message.role === 'assistant' && message.text.includes('?'),
+  );
+  if (!asked) {
+    return speak(spanish ? '¿Cuál es tu fecha de nacimiento?' : 'What is your date of birth?');
+  }
+  return [toolCall('relay_answer', { answer: last.text })];
+}
+
+/** Hablo calling the caller back with the result (ADR 0012). */
+function callbackRules(request: LlmRequest): LlmEvent[] {
+  const last = lastWords(request);
+  const spanish = request.system.includes('Speak Spanish');
+  if (last.role === 'tool') return [];
+  const reported = request.messages.some((message) => message.role === 'assistant' && message.text !== '');
+  if (!reported) {
+    const result =
+      /^Say this first: (.+)$/mu.exec(request.system)?.[1] ??
+      /Tell them: "(.+)"$/mu.exec(request.system)?.[1] ??
+      '';
+    return speak(`${result} ${spanish ? '¿Tienes alguna pregunta?' : 'Any questions?'}`);
+  }
+  return [
+    ...speak(spanish ? '¡Con gusto! Hasta luego.' : 'My pleasure. Goodbye!'),
+    toolCall('end_call', { reason: 'completed' }),
+  ];
+}
+
+/** The caller, played by the simulated phone network: answers and says thanks. */
+function simulatedCallerRules(request: LlmRequest): LlmEvent[] {
+  const last = lastWords(request);
+  if (last.role === 'tool') return [];
+  const spanish = request.system.includes('in Spanish');
+  const heard = last.text;
+  if (word(heard, 'hasta luego|adi[oó]s|goodbye|bye')) {
+    return [...speak(spanish ? 'Adiós.' : 'Bye.'), toolCall('end_call', { reason: 'completed' })];
+  }
+  if (/fecha de nacimiento|date of birth/iu.test(heard)) {
+    return speak(spanish ? 'Nací el 1 de febrero de 1960.' : 'February 1st, 1960.');
+  }
+  return speak(spanish ? 'Perfecto, muchas gracias.' : 'Perfect, thank you.');
 }
 
 /** Whole-word match that also works with accented letters (`\b` does not). */

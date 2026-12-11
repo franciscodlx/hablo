@@ -69,3 +69,125 @@ export function outboundOpening(language: LanguageCode, onBehalfOf: string | und
       return `Bonjour, ici Hablo, un assistant d'intelligence artificielle, j'appelle de la part de ${name ?? 'un client'}.`;
   }
 }
+
+/** Why a mission failed, in words for the caller. */
+function failureWords(language: LanguageCode, failure: string | null): string {
+  const reason = failure ?? '';
+  const table: Readonly<Record<LanguageCode, readonly [string, string, string, string]>> = {
+    'en-US': [
+      'nobody answered',
+      'the line was busy',
+      'it went to voicemail',
+      'the call could not be completed',
+    ],
+    'es-MX': [
+      'nadie contestó',
+      'la línea estaba ocupada',
+      'entró el buzón de voz',
+      'no se pudo completar la llamada',
+    ],
+    'pt-BR': [
+      'ninguém atendeu',
+      'a linha estava ocupada',
+      'caiu na caixa postal',
+      'não foi possível completar a ligação',
+    ],
+    'fr-FR': [
+      "personne n'a répondu",
+      'la ligne était occupée',
+      'je suis tombé sur la messagerie',
+      "l'appel n'a pas pu aboutir",
+    ],
+  };
+  const [noAnswer, busy, voicemail, other] = table[language];
+  if (reason === 'no-answer') return noAnswer;
+  if (reason === 'busy') return busy;
+  if (reason === 'voicemail') return voicemail;
+  return other;
+}
+
+/** What Hablo tells the caller about the mission: the outcome, or why it failed. */
+export interface MissionReport {
+  readonly targetName: string;
+  readonly requesterName?: string;
+  readonly outcome: { readonly callerSummary: string; readonly details: readonly string[] } | null;
+  readonly failure: string | null;
+}
+
+/** First words of the callback, fixed in code (ADR 0012). The model continues with the details. */
+export function callbackOpening(language: LanguageCode, report: MissionReport): string {
+  const name = report.requesterName?.trim();
+  switch (language) {
+    case 'en-US':
+      return `Hi${name === undefined ? '' : ` ${name}`}, this is Hablo, calling you back about your call to ${report.targetName}.`;
+    case 'es-MX':
+      return `Hola${name === undefined ? '' : ` ${name}`}, soy Hablo, te llamo con el resultado de tu llamada a ${report.targetName}.`;
+    case 'pt-BR':
+      return `Olá${name === undefined ? '' : ` ${name}`}, aqui é o Hablo, retornando sobre a sua ligação para ${report.targetName}.`;
+    case 'fr-FR':
+      return `Bonjour${name === undefined ? '' : ` ${name}`}, ici Hablo, je vous rappelle au sujet de votre appel à ${report.targetName}.`;
+  }
+}
+
+/** First words of a live consult (ADR 0011): Hablo is on the other line and needs an answer. */
+export function consultOpening(
+  language: LanguageCode,
+  requesterName: string | undefined,
+  targetName: string,
+): string {
+  const name = requesterName?.trim();
+  switch (language) {
+    case 'en-US':
+      return `Hi${name === undefined ? '' : ` ${name}`}, it's Hablo. I'm on the line with ${targetName} and they need something from you.`;
+    case 'es-MX':
+      return `Hola${name === undefined ? '' : ` ${name}`}, soy Hablo. Estoy en la llamada con ${targetName} y necesitan un dato tuyo.`;
+    case 'pt-BR':
+      return `Olá${name === undefined ? '' : ` ${name}`}, é o Hablo. Estou na linha com ${targetName} e eles precisam de uma informação sua.`;
+    case 'fr-FR':
+      return `Bonjour${name === undefined ? '' : ` ${name}`}, c'est Hablo. Je suis en ligne avec ${targetName} et ils ont besoin d'une information.`;
+  }
+}
+
+const SMS_LIMIT = 600;
+
+/** The SMS summary sent to the caller when the mission ends (ADR 0012). Plain text, no links. */
+export function smsSummary(language: LanguageCode, report: MissionReport): string {
+  const failed = failureWords(language, report.failure);
+  const details = report.outcome?.details.slice(0, 3).join(' · ') ?? '';
+  const result = report.outcome?.callerSummary;
+  const lines: Readonly<Record<LanguageCode, string>> = {
+    'en-US':
+      result === undefined
+        ? `Hablo: I could not complete your call to ${report.targetName}: ${failed}. Call me again to retry.`
+        : `Hablo: your call to ${report.targetName}. ${result}`,
+    'es-MX':
+      result === undefined
+        ? `Hablo: no pude completar tu llamada a ${report.targetName}: ${failed}. Llámame de nuevo para reintentar.`
+        : `Hablo: tu llamada a ${report.targetName}. ${result}`,
+    'pt-BR':
+      result === undefined
+        ? `Hablo: não consegui completar sua ligação para ${report.targetName}: ${failed}. Ligue de novo para tentar outra vez.`
+        : `Hablo: sua ligação para ${report.targetName}. ${result}`,
+    'fr-FR':
+      result === undefined
+        ? `Hablo : je n'ai pas pu joindre ${report.targetName} : ${failed}. Rappelez-moi pour réessayer.`
+        : `Hablo : votre appel à ${report.targetName}. ${result}`,
+  };
+  const text = details === '' ? lines[language] : `${lines[language]} (${details})`;
+  return text.length <= SMS_LIMIT ? text : `${text.slice(0, SMS_LIMIT - 1)}…`;
+}
+
+/** What to say on the callback when the mission failed: no model needed. */
+export function failureReport(language: LanguageCode, report: MissionReport): string {
+  const failed = failureWords(language, report.failure);
+  switch (language) {
+    case 'en-US':
+      return `I'm sorry, I couldn't complete it: ${failed}. You can call me again anytime to retry.`;
+    case 'es-MX':
+      return `Lo siento, no pude completarla: ${failed}. Puedes llamarme de nuevo cuando quieras para reintentar.`;
+    case 'pt-BR':
+      return `Sinto muito, não consegui: ${failed}. Pode me ligar de novo quando quiser para tentar outra vez.`;
+    case 'fr-FR':
+      return `Désolé, je n'ai pas pu aboutir : ${failed}. Vous pouvez me rappeler quand vous voulez pour réessayer.`;
+  }
+}

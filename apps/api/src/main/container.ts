@@ -4,12 +4,15 @@ import { dirname } from 'node:path';
 import { pino } from 'pino';
 
 import { CallDesk } from '../application/call-desk.js';
+import { ConsultBroker } from '../application/consult-broker.js';
 import { MissionDispatcher } from '../application/mission-dispatcher.js';
 import {
   type LanguageModel,
   type Logger,
+  type Messenger,
   type MissionRepository,
   type OutboundCaller,
+  type PlaceCallRequest,
 } from '../application/ports.js';
 import { LatencyWindow } from '../domain/latency.js';
 import { MuseLanguageModel } from '../infrastructure/llm/muse-language-model.js';
@@ -17,10 +20,13 @@ import { RuleLanguageModel } from '../infrastructure/llm/rule-language-model.js'
 import { SqliteMissionRepository } from '../infrastructure/persistence/sqlite-mission-repository.js';
 import {
   type AnswerScenario,
+  type SimulatedNetworkOptions,
   SimulatedPhoneNetwork,
+  type SimulatedSms,
   type TranscriptLine,
 } from '../infrastructure/simulation/simulated-phone-network.js';
 import { MemoryTicketStore, randomIds, systemClock } from '../infrastructure/system.js';
+import { TwilioMessenger } from '../infrastructure/twilio/twilio-messenger.js';
 import { TwilioRestCaller } from '../infrastructure/twilio/twilio-rest-caller.js';
 import { type HttpDependencies, OUTBOUND_PATH, OUTBOUND_STATUS_PATH } from '../presentation/http-app.js';
 import { type Config } from './config.js';
@@ -29,8 +35,11 @@ export interface ContainerOverrides {
   readonly model?: LanguageModel;
   readonly wait?: (ms: number) => Promise<void>;
   /** Simulated network knobs, for the demo and the tests. */
-  readonly scenario?: (to: string) => AnswerScenario;
-  readonly onLine?: (callSid: string, line: TranscriptLine) => void;
+  readonly scenario?: (request: PlaceCallRequest) => AnswerScenario;
+  readonly onLine?: (request: PlaceCallRequest, line: TranscriptLine) => void;
+  readonly onSms?: (sms: SimulatedSms) => void;
+  /** How long a simulated callee holds while Hablo is silent. */
+  readonly holdMs?: number;
 }
 
 export interface Container {
@@ -74,15 +83,21 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
         })
       : new RuleLanguageModel(config.NODE_ENV === 'test' ? 0 : 40));
 
-  // The simulated network needs the desk (its callee) and the desk needs the dispatcher: bound lazily.
+  // The simulated network needs the desk (its callees) and the desk needs the dispatcher: bound lazily.
   let desk: CallDesk | null = null;
-  const caller = outboundCaller(config, log, overrides, (channel) => {
+  const line = phoneLine(config, log, overrides, async (channel, request) => {
     if (desk === null) throw new Error('desk not ready');
-    return desk.openLocalReceptionist(channel);
+    if (request.leg === 'mission') return desk.openLocalReceptionist(channel);
+    const missionId = new URL(request.answerUrl).searchParams.get('mission') ?? '';
+    const mission = await missions.findById(missionId);
+    return desk.openLocalCaller(channel, mission?.requesterLanguage ?? 'en-US', mission?.requesterName);
   });
+  const outboundUrl = (path: string) => (id: string, leg: string) =>
+    `${config.PUBLIC_BASE_URL}${path}?mission=${encodeURIComponent(id)}&leg=${leg}`;
   const dispatcher = new MissionDispatcher({
     missions,
-    caller,
+    caller: line.caller,
+    ...(line.messenger === undefined ? {} : { messenger: line.messenger }),
     clock: systemClock,
     logger: log,
     settings: {
@@ -96,14 +111,14 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
         dailyLimit: config.OUTBOUND_DAILY_LIMIT,
       },
       from: config.TWILIO_PHONE_NUMBER ?? '+15550001111',
-      answerUrl: (id) => `${config.PUBLIC_BASE_URL}${OUTBOUND_PATH}?mission=${encodeURIComponent(id)}`,
-      statusCallbackUrl: (id) =>
-        `${config.PUBLIC_BASE_URL}${OUTBOUND_STATUS_PATH}?mission=${encodeURIComponent(id)}`,
+      answerUrl: outboundUrl(OUTBOUND_PATH),
+      statusCallbackUrl: outboundUrl(OUTBOUND_STATUS_PATH),
       ringTimeoutSeconds: config.OUTBOUND_RING_SECONDS,
       timeLimitSeconds: config.MAX_CALL_SECONDS,
       machineDetection: config.OUTBOUND_MACHINE_DETECTION,
     },
   });
+  const broker = new ConsultBroker({ missions, dispatcher, clock: systemClock, logger: log });
   const frontDesk = new CallDesk({
     model,
     missions,
@@ -113,6 +128,7 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
     logger: log,
     maxConcurrentCalls: config.MAX_CONCURRENT_CALLS,
     dispatcher,
+    broker,
     ...(overrides.wait === undefined ? {} : { wait: overrides.wait }),
     onTurn: (sample) => {
       latency.record(sample);
@@ -127,6 +143,7 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
     http: {
       desk: frontDesk,
       dispatcher,
+      broker,
       latency: () => latency.summary(),
       logger: log,
       settings: {
@@ -148,24 +165,28 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
   };
 }
 
-/** The outbound phone line for the configured mode (ADR 0009). */
-function outboundCaller(
+/**
+ * The phone line for the configured mode (ADR 0009): Twilio REST calls and SMS in `demo`/`live`,
+ * the simulated phone network otherwise. SMS can be turned off (`SMS_ENABLED=false`).
+ */
+function phoneLine(
   config: Config,
   logger: Logger,
   overrides: ContainerOverrides,
-  openCallee: ConstructorParameters<typeof SimulatedPhoneNetwork>[0]['openCallee'],
-): OutboundCaller {
+  openCallee: SimulatedNetworkOptions['openCallee'],
+): { readonly caller: OutboundCaller; readonly messenger: Messenger | undefined } {
   if (
     (config.OUTBOUND_MODE === 'demo' || config.OUTBOUND_MODE === 'live') &&
     config.TWILIO_ACCOUNT_SID !== undefined &&
     config.TWILIO_AUTH_TOKEN !== undefined
   ) {
-    return new TwilioRestCaller({
-      accountSid: config.TWILIO_ACCOUNT_SID,
-      authToken: config.TWILIO_AUTH_TOKEN,
-    });
+    const credentials = { accountSid: config.TWILIO_ACCOUNT_SID, authToken: config.TWILIO_AUTH_TOKEN };
+    return {
+      caller: new TwilioRestCaller(credentials),
+      messenger: config.SMS_ENABLED ? new TwilioMessenger(credentials) : undefined,
+    };
   }
-  return new SimulatedPhoneNetwork({
+  const network = new SimulatedPhoneNetwork({
     serverUrl: config.SIMULATED_NETWORK_URL ?? `http://127.0.0.1:${config.PORT}`,
     publicBaseUrl: config.PUBLIC_BASE_URL,
     ...(config.TWILIO_AUTH_TOKEN === undefined ? {} : { authToken: config.TWILIO_AUTH_TOKEN }),
@@ -173,5 +194,8 @@ function outboundCaller(
     logger,
     ...(overrides.scenario === undefined ? {} : { scenario: overrides.scenario }),
     ...(overrides.onLine === undefined ? {} : { onLine: overrides.onLine }),
+    ...(overrides.onSms === undefined ? {} : { onSms: overrides.onSms }),
+    ...(overrides.holdMs === undefined ? {} : { holdMs: overrides.holdMs }),
   });
+  return { caller: network, messenger: config.SMS_ENABLED ? network : undefined };
 }

@@ -64,6 +64,7 @@ export class SimulatedCall {
   readonly closed: Promise<void>;
 
   private socket: WebSocket | null = null;
+  private digits = '';
   private tokens = '';
   private language: string | undefined;
   private promptSentAt = 0;
@@ -166,6 +167,13 @@ export class SimulatedCall {
     return this.ended;
   }
 
+  /** Keys Hablo pressed (`sendDigits`) since the last call; empties the buffer. */
+  takeDigits(): string {
+    const digits = this.digits;
+    this.digits = '';
+    return digits;
+  }
+
   hangUp(): Promise<void> {
     if (this.socket === null) return Promise.resolve();
     this.socket.close(1000, 'hung up');
@@ -226,6 +234,9 @@ export class SimulatedCall {
         if (message['last'] === true) this.flush();
         return;
       }
+      case 'sendDigits':
+        if (typeof message['digits'] === 'string') this.digits += message['digits'];
+        return;
       case 'language':
         if (typeof message['ttsLanguage'] === 'string') this.languageSwitches.push(message['ttsLanguage']);
         return;

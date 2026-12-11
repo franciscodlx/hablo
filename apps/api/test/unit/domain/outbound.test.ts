@@ -47,17 +47,27 @@ describe('mission lifecycle (ADR 0009)', () => {
     expect(attached.outboundCallSid).toBe('CAout');
     const done = recordOutcome(
       attached,
-      { status: 'achieved', summary: ' Booked Tuesday 9 AM ', details: ['SF-1'] },
+      { status: 'achieved', summary: ' Booked Tuesday 9 AM ', callerSummary: '', details: ['SF-1'] },
       now,
     );
     expect(done).toMatchObject({
       status: 'completed',
-      outcome: { status: 'achieved', summary: 'Booked Tuesday 9 AM', details: ['SF-1'] },
+      // Without a caller-language summary, the English one is used.
+      outcome: {
+        status: 'achieved',
+        summary: 'Booked Tuesday 9 AM',
+        callerSummary: 'Booked Tuesday 9 AM',
+        details: ['SF-1'],
+      },
       finishedAt: now.toISOString(),
     });
     expect(
-      recordOutcome(done, { status: 'partial', summary: 'Corrected', details: [] }, now).outcome?.status,
-    ).toBe('partial');
+      recordOutcome(
+        done,
+        { status: 'partial', summary: 'Corrected', callerSummary: ' Corregido ', details: [] },
+        now,
+      ).outcome,
+    ).toMatchObject({ status: 'partial', callerSummary: 'Corregido' });
     expect(failMission(done, 'ended-without-outcome', now)).toBe(done);
   });
 
@@ -65,7 +75,7 @@ describe('mission lifecycle (ADR 0009)', () => {
     const many = Array.from({ length: 12 }, () => 'd'.repeat(400));
     const done = recordOutcome(
       startCalling(confirmed, now),
-      { status: 'achieved', summary: 'ok', details: many },
+      { status: 'achieved', summary: 'ok', callerSummary: '', details: many },
       now,
     );
     expect(done.outcome?.details).toHaveLength(10);
@@ -75,11 +85,15 @@ describe('mission lifecycle (ADR 0009)', () => {
   it('rejects transitions out of order', () => {
     expect(() => startCalling(draft, now)).toThrow(MissionError);
     expect(() => attachOutboundCall(confirmed, 'CA')).toThrow(/has no call/u);
-    expect(() => recordOutcome(confirmed, { status: 'achieved', summary: 'x', details: [] }, now)).toThrow(
-      MissionError,
-    );
     expect(() =>
-      recordOutcome(startCalling(confirmed, now), { status: 'achieved', summary: ' ', details: [] }, now),
+      recordOutcome(confirmed, { status: 'achieved', summary: 'x', callerSummary: '', details: [] }, now),
+    ).toThrow(MissionError);
+    expect(() =>
+      recordOutcome(
+        startCalling(confirmed, now),
+        { status: 'achieved', summary: ' ', callerSummary: '', details: [] },
+        now,
+      ),
     ).toThrow(/summary/u);
     expect(() => cancelMission(startCalling(confirmed, now))).toThrow(/cannot be cancelled/u);
     expect(() => failMission(draft, 'x', now)).toThrow(/cannot fail/u);

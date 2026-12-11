@@ -59,4 +59,5 @@ export function parseInbound(raw: string): ParseResult {
 export type OutboundMessage =
   | { readonly type: 'text'; readonly token: string; readonly last: boolean; readonly lang?: string }
   | { readonly type: 'language'; readonly ttsLanguage: string; readonly transcriptionLanguage?: string }
+  | { readonly type: 'sendDigits'; readonly digits: string }
   | { readonly type: 'end'; readonly handoffData: string };

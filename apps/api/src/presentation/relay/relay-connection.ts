@@ -33,6 +33,10 @@ export class WebSocketCallChannel implements CallChannel {
     this.send({ type: 'text', token, last: options.last, lang: options.language });
   }
 
+  sendDigits(digits: string): void {
+    this.send({ type: 'sendDigits', digits });
+  }
+
   switchLanguage(language: LanguageCode): void {
     this.send(
       this.transcriptionLanguage === 'multi'

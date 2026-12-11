@@ -6,7 +6,9 @@ import helmet from 'helmet';
 import { WebSocketServer } from 'ws';
 
 import { type AnswerPlan, type CallDesk } from '../application/call-desk.js';
+import { type ConsultBroker } from '../application/consult-broker.js';
 import { type MissionDispatcher } from '../application/mission-dispatcher.js';
+import { type OutboundLeg } from '../application/ports.js';
 import { type Logger } from '../application/ports.js';
 import { type LatencySummary } from '../domain/latency.js';
 import { maskPhone } from '../domain/phone.js';
@@ -26,6 +28,7 @@ export interface HttpSettings {
 export interface HttpDependencies {
   readonly desk: CallDesk;
   readonly dispatcher: MissionDispatcher;
+  readonly broker: ConsultBroker;
   readonly latency: () => LatencySummary;
   readonly logger: Logger;
   readonly settings: HttpSettings;
@@ -101,18 +104,18 @@ export function createHttpApp(deps: HttpDependencies): Express {
     res.type('text/xml').send(twiml(plan));
   });
 
-  /** The target of a mission answered Hablo's outbound call (ADR 0009). */
+  /** One of Hablo's outbound calls was answered: the target, or the caller for a consult/callback. */
   app.post(OUTBOUND_PATH, twilioOnly, async (req, res) => {
     const params = formParams(req.body);
-    const missionId = typeof req.query['mission'] === 'string' ? req.query['mission'] : '';
+    const { missionId, leg } = outboundQuery(req.query);
     const callSid = params['CallSid'] ?? '';
-    if (callSid === '' || missionId === '') {
-      res.status(400).type('text/plain').send('CallSid and mission are required');
+    if (callSid === '' || missionId === '' || leg === null) {
+      res.status(400).type('text/plain').send('CallSid, mission and a valid leg are required');
       return;
     }
-    const plan = await desk.answerMission({ callSid, missionId, answeredBy: params['AnsweredBy'] });
+    const plan = await desk.answerOutbound({ callSid, missionId, leg, answeredBy: params['AnsweredBy'] });
     logger.info(
-      { callSid, missionId, plan: plan.kind, answeredBy: params['AnsweredBy'] },
+      { callSid, missionId, leg, plan: plan.kind, answeredBy: params['AnsweredBy'] },
       'outbound call answered',
     );
     res.type('text/xml').send(twiml(plan));
@@ -121,8 +124,12 @@ export function createHttpApp(deps: HttpDependencies): Express {
   /** Final status of an outbound call: busy, no-answer, failed, completed… */
   app.post(OUTBOUND_STATUS_PATH, twilioOnly, async (req, res) => {
     const params = formParams(req.body);
-    const missionId = typeof req.query['mission'] === 'string' ? req.query['mission'] : '';
-    if (missionId !== '') await deps.dispatcher.onCallStatus(missionId, params['CallStatus'] ?? '');
+    const { missionId, leg } = outboundQuery(req.query);
+    const status = params['CallStatus'] ?? '';
+    if (missionId !== '' && leg !== null) {
+      if (leg === 'consult' && FINAL_STATUSES.has(status)) await deps.broker.unreachable(missionId);
+      else await deps.dispatcher.onCallStatus(missionId, leg, status);
+    }
     res.status(204).end();
   });
 
@@ -185,6 +192,16 @@ export function attachRelay(server: Server, deps: HttpDependencies): WebSocketSe
     });
   });
   return wss;
+}
+
+const LEGS: readonly OutboundLeg[] = ['mission', 'consult', 'callback'];
+const FINAL_STATUSES = new Set(['completed', 'busy', 'no-answer', 'failed', 'canceled']);
+
+/** `?mission=…&leg=…` of outbound webhooks; `leg` defaults to `mission`. */
+function outboundQuery(query: Request['query']): { missionId: string; leg: OutboundLeg | null } {
+  const missionId = typeof query['mission'] === 'string' ? query['mission'] : '';
+  const raw = typeof query['leg'] === 'string' ? query['leg'] : 'mission';
+  return { missionId, leg: LEGS.find((leg) => leg === raw) ?? null };
 }
 
 function reject(socket: Duplex, status: number, text: string): void {

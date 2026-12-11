@@ -13,7 +13,8 @@ flowchart LR
     end
     subgraph application
       D[CallDesk<br/>answer · open · capacity]
-      MD[MissionDispatcher<br/>dial policy · status]
+      MD[MissionDispatcher<br/>dial policy · notify]
+      CB[ConsultBroker<br/>ask · answer · note]
       S[CallSession<br/>turns · barge-in · tools]
       T[intake tools]
     end
@@ -25,7 +26,7 @@ flowchart LR
       RB[Rule brain]
       DB[(SQLite)]
       TK[Tickets]
-      TW[Twilio REST · simulated network]
+      TW[Twilio REST + SMS · simulated network]
     end
     V --> H --> D
     CR <--> R --> S
@@ -35,6 +36,7 @@ flowchart LR
     T --> DB
     D --> TK
     D --> MD --> TW
+    S --> CB --> MD
 ```
 
 Dependencies point inward only: `presentation → application → domain`, `infrastructure → application/domain`,
@@ -68,8 +70,22 @@ and `main` wires everything (ESLint enforces it).
 5. `POST /twilio/outbound/status?mission=…` fails missions that ended without an outcome
    (`busy`, `no-answer`, `failed`, `canceled`, `completed`).
 
-Session kinds, chosen by the ticket's purpose: `intake` (someone calls Hablo), `mission` (Hablo calls the
-target), `receptionist` (the demo clinic, ADR 0010).
+Session kinds, chosen by the ticket's purpose: `intake` (someone calls Hablo), the three outbound legs of
+a mission (`mission`, `consult`, `callback`, all on `/twilio/outbound?mission=…&leg=…`) and
+`receptionist` (the demo clinic, ADR 0010).
+
+## Real-world calls (ADR 0011–0013)
+
+- **Phone menus and hold.** `press_keys` → `sendDigits`; `wait_silently` → a quiet turn (empty
+  `last: true`, no fallback line). The opening line is spoken lazily, with the first real words, so it is
+  never said to a recording.
+- **Live consult.** `ask_caller` → `ConsultBroker` records the question and the dispatcher places a
+  `consult` leg to the caller. That session asks in the caller's language and `relay_answer`s; the broker
+  delivers the answer to the attached mission session with `CallSession.onNote` (a bracketed note).
+  Unanswered or machine-answered consults become an "unreachable" note.
+- **Telling the caller.** When the mission is over, `MissionDispatcher.notify` runs once (`notifiedAt`):
+  SMS summary through `Messenger` (`callerSummary` + details, in the caller's language) and a `callback`
+  leg that reads the result.
 
 ## Latency
 

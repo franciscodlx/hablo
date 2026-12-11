@@ -13,6 +13,8 @@ confirmed _mission_, then makes the outbound call in the target's language and r
   never imports Twilio or WebSocket code.
 - `OUTBOUND_MODE=simulated` (default) runs the outbound call against an in-process phone network with the
   demo receptionist (ADR 0008/0010); `demo`/`live` use Twilio REST (ADR 0009).
+- A mission has up to three outbound legs (`?mission=…&leg=mission|consult|callback`): the target, a live
+  consult with the caller while the target holds (ADR 0011), and the result callback + SMS (ADR 0012).
 - Port 7310 (API). Secrets only in `.env` (gitignored): never print their values.
 - ConversationRelay protocol reference: https://www.twilio.com/docs/voice/conversationrelay/websocket-messages
 - better-sqlite3 pinned to 12.4.1 (13.x crashes on Node 22.12).

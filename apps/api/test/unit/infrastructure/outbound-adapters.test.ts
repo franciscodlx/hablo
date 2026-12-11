@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
+import {
+  callbackPrompt,
+  consultPrompt,
+  simulatedCallerPrompt,
+} from '../../../src/application/follow-up-prompts.js';
 import { missionPrompt } from '../../../src/application/mission-prompt.js';
 import { type LlmEvent, type LlmRequest } from '../../../src/application/ports.js';
-import { receptionistPrompt } from '../../../src/application/receptionist.js';
-import { confirmMission, draftMission, startCalling } from '../../../src/domain/mission.js';
+import { DEMO_CLINIC, receptionistPrompt } from '../../../src/application/receptionist.js';
+import { confirmMission, draftMission, recordOutcome, startCalling } from '../../../src/domain/mission.js';
 import { RuleLanguageModel } from '../../../src/infrastructure/llm/rule-language-model.js';
 import { SqliteMissionRepository } from '../../../src/infrastructure/persistence/sqlite-mission-repository.js';
+import { TwilioMessenger } from '../../../src/infrastructure/twilio/twilio-messenger.js';
 import { TwilioApiError, TwilioRestCaller } from '../../../src/infrastructure/twilio/twilio-rest-caller.js';
 
 const now = new Date('2026-12-10T18:00:00Z');
@@ -33,6 +39,7 @@ const mission = startCalling(
 );
 
 const request = {
+  leg: 'mission' as const,
   to: '+14155550134',
   from: '+15550001111',
   answerUrl: 'https://h/twilio/outbound?mission=ms_1',
@@ -146,13 +153,20 @@ describe('RuleLanguageModel · mission and receptionist personas', () => {
     expect(spoken(await run(desk, [{ role: 'user', text: 'I want an appointment' }]))).toMatch(
       /^Sure\. I have Tuesday/u,
     );
-    expect(
-      spoken(
-        await run(desk, [{ role: 'user', text: 'Thursday at 10:30 AM works, book it under Ana Ruiz.' }]),
-      ),
-    ).toBe(
-      "You're all set: Thursday at 10:30 AM for Ana Ruiz. Your confirmation code is SF-4821. Anything else?",
+    const booking = { role: 'user' as const, text: 'Thursday at 10:30 AM works, book it under Ana Ruiz.' };
+    expect(spoken(await run(desk, [booking]))).toBe(
+      'Happy to. Since Ana Ruiz is a new patient, I need the date of birth first.',
     );
+    expect(
+      spoken(await run(desk, [booking, { role: 'user', text: 'One moment, let me check with Ana.' }])),
+    ).toBe("Sure, I'll hold.");
+    expect(
+      spoken(await run(desk, [booking, { role: 'user', text: 'The date of birth is February 1, 1960.' }])),
+    ).toBe(
+      "Thank you. You're all set: Thursday at 10:30 AM for Ana Ruiz. Your confirmation code is SF-4821. Anything else?",
+    );
+    expect(spoken(await run(desk, [{ role: 'user', text: '(pressed 1)' }]))).toBe(DEMO_CLINIC.maya);
+    expect(spoken(await run(desk, [{ role: 'user', text: '(pressed 2)' }]))).toMatch(/^Billing is closed/u);
     expect(spoken(await run(desk, [{ role: 'user', text: 'Hi there' }]))).toBe(
       'Of course. How can I help you today?',
     );
@@ -161,5 +175,103 @@ describe('RuleLanguageModel · mission and receptionist personas', () => {
       call: { name: 'end_call' },
     });
     expect(await run(desk, [{ role: 'tool', callId: 'c', name: 'end_call', content: 'ok' }])).toEqual([]);
+  });
+});
+
+describe('TwilioMessenger', () => {
+  it('sends the SMS with basic auth, and surfaces Twilio errors', async () => {
+    let sent: { url: string; init: RequestInit } | null = null;
+    const ok = ((url: string, init: RequestInit) => {
+      sent = { url, init };
+      return Promise.resolve(Response.json({ sid: 'SM1' }, { status: 201 }));
+    }) as unknown as typeof fetch;
+    await new TwilioMessenger({ accountSid: 'AC1', authToken: 's' }, ok).sendSms({
+      to: '+52',
+      from: '+1',
+      body: 'Hola',
+    });
+    expect(sent!.url).toBe('https://api.twilio.com/2010-04-01/Accounts/AC1/Messages.json');
+    expect(Object.fromEntries(new URLSearchParams(sent!.init.body as string))).toEqual({
+      To: '+52',
+      From: '+1',
+      Body: 'Hola',
+    });
+
+    const rejected = (() =>
+      Promise.resolve(
+        Response.json({ code: 30034, message: 'Unregistered 10DLC' }, { status: 400 }),
+      )) as unknown as typeof fetch;
+    await expect(
+      new TwilioMessenger({ accountSid: 'AC1', authToken: 's', apiBaseUrl: 'https://x' }, rejected).sendSms({
+        to: '+1',
+        from: '+1',
+        body: 'x',
+      }),
+    ).rejects.toThrow(new TwilioApiError(400, 30034, 'Unregistered 10DLC'));
+    const empty = (() => Promise.resolve(new Response('', { status: 500 }))) as unknown as typeof fetch;
+    await expect(
+      new TwilioMessenger({ accountSid: 'AC1', authToken: 's' }, empty).sendSms({
+        to: '+1',
+        from: '+1',
+        body: 'x',
+      }),
+    ).rejects.toThrow(/message not sent/u);
+  });
+});
+
+describe('RuleLanguageModel · consult, callback and simulated caller (English)', () => {
+  const model = new RuleLanguageModel();
+  const run = async (system: string, messages: LlmRequest['messages']): Promise<LlmEvent[]> => {
+    const events: LlmEvent[] = [];
+    for await (const event of model.respond({ system, messages, tools: [] }, new AbortController().signal))
+      events.push(event);
+    return events;
+  };
+  const spoken = (events: LlmEvent[]) =>
+    events.map((event) => (event.type === 'text' ? event.delta : '')).join('');
+  const english = { ...mission, requesterLanguage: 'en-US' as const };
+
+  it('consult: asks, relays, says bye', async () => {
+    const system = consultPrompt(english, 'DOB?', now);
+    expect(spoken(await run(system, [{ role: 'user', text: 'Hello?' }]))).toBe('What is your date of birth?');
+    const asked = { role: 'assistant' as const, text: 'What is your date of birth?', toolCalls: [] };
+    expect(await run(system, [asked, { role: 'user', text: 'Feb 1' }])).toMatchObject([
+      { type: 'tool-call', call: { name: 'relay_answer', arguments: { answer: 'Feb 1' } } },
+    ]);
+    expect(
+      spoken(await run(system, [{ role: 'tool', callId: 'c', name: 'relay_answer', content: 'ok' }])),
+    ).toMatch(/^Thanks/u);
+    expect(await run(system, [{ role: 'tool', callId: 'c', name: 'end_call', content: 'ok' }])).toEqual([]);
+  });
+
+  it('callback: reports, then says goodbye', async () => {
+    const done = recordOutcome(
+      english,
+      { status: 'achieved', summary: 'Booked.', callerSummary: 'Booked Tuesday.', details: [] },
+      now,
+    );
+    const system = callbackPrompt(done, now);
+    expect(spoken(await run(system, [{ role: 'user', text: 'Hello?' }]))).toBe(
+      'Booked Tuesday. Any questions?',
+    );
+    const reported = { role: 'assistant' as const, text: 'Booked Tuesday.', toolCalls: [] };
+    expect(spoken(await run(system, [reported, { role: 'user', text: 'No, thanks' }]))).toBe(
+      'My pleasure. Goodbye!',
+    );
+    expect(await run(system, [{ role: 'tool', callId: 'c', name: 'end_call', content: 'ok' }])).toEqual([]);
+  });
+
+  it('simulated caller: answers, thanks, and hangs up on goodbye', async () => {
+    const system = simulatedCallerPrompt('en-US', 'Ana', now);
+    expect(spoken(await run(system, [{ role: 'user', text: 'What is your date of birth?' }]))).toBe(
+      'February 1st, 1960.',
+    );
+    expect(spoken(await run(system, [{ role: 'user', text: 'Your appointment is booked.' }]))).toBe(
+      'Perfect, thank you.',
+    );
+    expect((await run(system, [{ role: 'user', text: 'Goodbye!' }])).at(-1)).toMatchObject({
+      call: { name: 'end_call' },
+    });
+    expect(await run(system, [{ role: 'tool', callId: 'c', name: 'end_call', content: 'ok' }])).toEqual([]);
   });
 });

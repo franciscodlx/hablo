@@ -1,7 +1,9 @@
-import { guessLanguageFromNumber, type LanguageCode } from '../domain/language.js';
-import { failMission, type Mission } from '../domain/mission.js';
-import { outboundOpening, phrasesFor } from '../domain/phrases.js';
+import { guessLanguageFromNumber, languageName, type LanguageCode } from '../domain/language.js';
+import { failMission, type Mission, openConsult } from '../domain/mission.js';
+import { callbackOpening, consultOpening, outboundOpening, phrasesFor } from '../domain/phrases.js';
 import { CallSession, type CallSessionOptions, type TurnSample } from './call-session.js';
+import { type ConsultBroker, relayAnswerTool } from './consult-broker.js';
+import { callbackPrompt, consultPrompt, simulatedCallerPrompt } from './follow-up-prompts.js';
 import { intakePrompt } from './intake-prompt.js';
 import { type MissionDispatcher } from './mission-dispatcher.js';
 import { missionPrompt } from './mission-prompt.js';
@@ -12,6 +14,7 @@ import {
   type LanguageModel,
   type Logger,
   type MissionRepository,
+  type OutboundLeg,
   type SessionPurpose,
   type TicketStore,
 } from './ports.js';
@@ -29,8 +32,10 @@ export interface CallDeskDependencies {
   readonly clock: Clock;
   readonly logger: Logger;
   readonly maxConcurrentCalls: number;
-  /** Dials confirmed missions when their intake call ends. Absent: missions are only recorded. */
+  /** Dials missions and follow-ups. Absent: missions are only recorded. */
   readonly dispatcher?: MissionDispatcher;
+  /** Live consults during mission calls (ADR 0011). Absent: Hablo cannot ask the caller mid-call. */
+  readonly broker?: ConsultBroker;
   readonly onTurn?: (sample: TurnSample) => void;
   readonly wait?: (ms: number) => Promise<void>;
 }
@@ -71,13 +76,14 @@ interface Profile {
   readonly greetingBy: 'relay' | 'session';
   readonly tools: readonly Tool[];
   readonly systemPrompt: CallSessionOptions['systemPrompt'];
+  readonly digitMode?: 'until-pound' | 'single';
 }
 
 /**
  * The front desk of Hablo: answers every call (webhooks) and opens its live session (relay socket).
- * Three kinds of session: the intake (someone asks Hablo to call), the mission (Hablo calls the target),
- * and the demo receptionist. It enforces the concurrency cap, and dials a confirmed mission as soon as
- * its intake call ends.
+ * Session kinds: the intake (someone asks Hablo to call), the three outbound legs of a mission (the
+ * target, a consult with the caller, the result callback) and the demo receptionist. It enforces the
+ * concurrency cap and reacts when sessions end (dial the mission, tell the caller the result…).
  */
 export class CallDesk {
   private readonly active = new Map<string, SessionPurpose>();
@@ -96,36 +102,38 @@ export class CallDesk {
     return this.connect(call.callSid, { kind: 'intake' }, language, phrases.greeting);
   }
 
-  /** The target of a mission answered Hablo's outbound call. */
-  async answerMission(call: {
+  /**
+   * One of Hablo's outbound calls was answered. Outbound calls never use a welcome greeting: Hablo
+   * waits for the other side to speak, then says its fixed opening (ADR 0009).
+   */
+  async answerOutbound(call: {
     readonly callSid: string;
     readonly missionId: string;
+    readonly leg: OutboundLeg;
     readonly answeredBy: string | undefined;
   }): Promise<AnswerPlan> {
     const { missions, clock, logger } = this.deps;
     const mission = await missions.findById(call.missionId);
-    if (mission?.status !== 'calling') {
+    if (mission === null || !legIsActive(mission, call.leg)) {
       logger.warn(
-        { callSid: call.callSid, missionId: call.missionId },
-        'outbound answer for an inactive mission',
+        { callSid: call.callSid, missionId: call.missionId, leg: call.leg },
+        'outbound answer for an inactive leg',
       );
       return { kind: 'hangup' };
     }
-    if (call.answeredBy !== undefined && MACHINE.test(call.answeredBy)) {
-      await missions.save(failMission(mission, 'voicemail', clock.now()));
-      logger.info({ missionId: mission.id, answeredBy: call.answeredBy }, 'mission reached a machine');
+    const machine = call.answeredBy !== undefined && MACHINE.test(call.answeredBy);
+    if (machine || this.atCapacity(call.callSid)) {
+      logger.info(
+        { missionId: mission.id, leg: call.leg, answeredBy: call.answeredBy },
+        'outbound leg not connected',
+      );
+      if (call.leg === 'mission')
+        await missions.save(failMission(mission, machine ? 'voicemail' : 'hablo-busy', clock.now()));
+      if (call.leg === 'consult') await this.deps.broker?.unreachable(mission.id);
       return { kind: 'hangup' };
     }
-    if (this.atCapacity(call.callSid)) {
-      await missions.save(failMission(mission, 'hablo-busy', clock.now()));
-      return { kind: 'hangup' };
-    }
-    return this.connect(
-      call.callSid,
-      { kind: 'mission', missionId: mission.id },
-      mission.targetLanguage,
-      null,
-    );
+    const language = call.leg === 'mission' ? mission.targetLanguage : mission.requesterLanguage;
+    return this.connect(call.callSid, { kind: call.leg, missionId: mission.id }, language, null);
   }
 
   /** Someone (usually Hablo itself, in demo mode) calls the demo receptionist's number. */
@@ -145,7 +153,9 @@ export class CallDesk {
     if (profile === null) return { ok: false, reason: 'mission-unavailable' };
 
     this.active.set(setup.callSid, purpose);
-    return { ok: true, session: this.session(setup.callSid, setup.from, profile, channel), purpose };
+    const session = this.session(setup.callSid, setup.from, profile, channel);
+    if (purpose.kind === 'mission') this.deps.broker?.attach(purpose.missionId, session);
+    return { ok: true, session, purpose };
   }
 
   /**
@@ -154,6 +164,49 @@ export class CallDesk {
    */
   openLocalReceptionist(channel: CallChannel): CallSession {
     return this.session('CAlocal-receptionist', '+10000000000', this.receptionistProfile(), channel);
+  }
+
+  /** The caller, played in-process by the simulated phone network for consults and callbacks. */
+  openLocalCaller(channel: CallChannel, language: LanguageCode, name: string | undefined): CallSession {
+    const greetings: Readonly<Record<LanguageCode, string>> = {
+      'en-US': 'Hello?',
+      'es-MX': '¿Bueno?',
+      'pt-BR': 'Alô?',
+      'fr-FR': 'Allô ?',
+    };
+    return this.session(
+      'CAlocal-caller',
+      '+10000000001',
+      {
+        language,
+        greeting: greetings[language],
+        greetingBy: 'relay',
+        tools: [endCallTool()],
+        systemPrompt: ({ now }) => simulatedCallerPrompt(language, name, now),
+      },
+      channel,
+    );
+  }
+
+  /** The relay socket of `callSid` closed: react according to what the session was for. */
+  async release(callSid: string): Promise<Mission | null> {
+    const purpose = this.active.get(callSid);
+    this.active.delete(callSid);
+    switch (purpose?.kind) {
+      case 'intake':
+        return (await this.deps.dispatcher?.afterIntake(callSid)) ?? null;
+      case 'mission':
+        this.deps.broker?.detach(purpose.missionId);
+        await this.deps.dispatcher?.notify(purpose.missionId);
+        return null;
+      case 'consult':
+        await this.deps.broker?.unreachable(purpose.missionId);
+        return null;
+      case 'callback':
+      case 'receptionist':
+      case undefined:
+        return null;
+    }
   }
 
   private session(callSid: string, from: string, profile: Profile, channel: CallChannel): CallSession {
@@ -171,17 +224,10 @@ export class CallDesk {
       clock: this.deps.clock,
       logger: this.deps.logger,
       systemPrompt: profile.systemPrompt,
+      ...(profile.digitMode === undefined ? {} : { digitMode: profile.digitMode }),
       ...(this.deps.onTurn === undefined ? {} : { onTurn: this.deps.onTurn }),
       ...(this.deps.wait === undefined ? {} : { wait: this.deps.wait }),
     });
-  }
-
-  /** The relay socket of `callSid` closed. An intake that confirmed a mission triggers the outbound call. */
-  async release(callSid: string): Promise<Mission | null> {
-    const purpose = this.active.get(callSid);
-    this.active.delete(callSid);
-    if (purpose?.kind !== 'intake' || this.deps.dispatcher === undefined) return null;
-    return this.deps.dispatcher.afterIntake(callSid);
   }
 
   private connect(
@@ -200,34 +246,55 @@ export class CallDesk {
   }
 
   private async profile(purpose: SessionPurpose, from: string): Promise<Profile | null> {
+    if (purpose.kind === 'intake') {
+      const language = guessLanguageFromNumber(from);
+      return {
+        language,
+        greeting: phrasesFor(language).greeting,
+        greetingBy: 'relay',
+        tools: intakeTools(this.deps),
+        systemPrompt: intakePrompt,
+      };
+    }
+    if (purpose.kind === 'receptionist') return this.receptionistProfile();
+
+    const mission = await this.deps.missions.findById(purpose.missionId);
+    if (mission === null || !legIsActive(mission, purpose.kind)) return null;
+    const { missions, clock, broker } = this.deps;
     switch (purpose.kind) {
-      case 'intake': {
-        const language = guessLanguageFromNumber(from);
-        return {
-          language,
-          greeting: phrasesFor(language).greeting,
-          greetingBy: 'relay',
-          tools: intakeTools(this.deps),
-          systemPrompt: intakePrompt,
-        };
-      }
-      case 'mission': {
-        const mission = await this.deps.missions.findById(purpose.missionId);
-        if (mission?.status !== 'calling') return null;
+      case 'mission':
         return {
           language: mission.targetLanguage,
           greeting: outboundOpening(mission.targetLanguage, mission.requesterName),
           greetingBy: 'session',
           tools: missionTools({
             missionId: mission.id,
-            missions: this.deps.missions,
-            clock: this.deps.clock,
+            missions,
+            clock,
+            callerLanguageName: languageName(mission.requesterLanguage),
+            ...(broker === undefined ? {} : { consultant: broker }),
           }),
           systemPrompt: ({ now }) => missionPrompt(mission, now),
         };
+      case 'consult': {
+        const question = openConsult(mission)?.question ?? '';
+        return {
+          language: mission.requesterLanguage,
+          greeting: consultOpening(mission.requesterLanguage, mission.requesterName, mission.targetName),
+          greetingBy: 'session',
+          tools:
+            broker === undefined ? [endCallTool()] : [relayAnswerTool(mission.id, broker), endCallTool()],
+          systemPrompt: ({ now }) => consultPrompt(mission, question, now),
+        };
       }
-      case 'receptionist':
-        return this.receptionistProfile();
+      case 'callback':
+        return {
+          language: mission.requesterLanguage,
+          greeting: callbackOpening(mission.requesterLanguage, mission),
+          greetingBy: 'session',
+          tools: [endCallTool()],
+          systemPrompt: ({ now }) => callbackPrompt(mission, now),
+        };
     }
   }
 
@@ -238,6 +305,19 @@ export class CallDesk {
       greetingBy: 'relay',
       tools: [endCallTool()],
       systemPrompt: ({ now }) => receptionistPrompt(now),
+      digitMode: 'single',
     };
+  }
+}
+
+/** Whether an outbound leg still makes sense for the mission's current state. */
+function legIsActive(mission: Mission, leg: OutboundLeg): boolean {
+  switch (leg) {
+    case 'mission':
+      return mission.status === 'calling';
+    case 'consult':
+      return mission.status === 'calling' && openConsult(mission) !== null;
+    case 'callback':
+      return mission.status === 'completed' || mission.status === 'failed';
   }
 }

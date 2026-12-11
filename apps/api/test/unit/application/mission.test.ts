@@ -56,8 +56,8 @@ function dispatcher(rules: Partial<OutboundRules> = {}) {
         ...rules,
       },
       from: '+15550001111',
-      answerUrl: (id) => `https://h/answer?mission=${id}`,
-      statusCallbackUrl: (id) => `https://h/status?mission=${id}`,
+      answerUrl: (id, leg) => `https://h/answer?mission=${id}&leg=${leg}`,
+      statusCallbackUrl: (id, leg) => `https://h/status?mission=${id}&leg=${leg}`,
       ringTimeoutSeconds: 20,
       timeLimitSeconds: 300,
       machineDetection: true,
@@ -78,8 +78,9 @@ describe('MissionDispatcher', () => {
       {
         to: '+14155550134',
         from: '+15550001111',
-        answerUrl: 'https://h/answer?mission=ms_1',
-        statusCallbackUrl: 'https://h/status?mission=ms_1',
+        leg: 'mission',
+        answerUrl: 'https://h/answer?mission=ms_1&leg=mission',
+        statusCallbackUrl: 'https://h/status?mission=ms_1&leg=mission',
         timeoutSeconds: 20,
         timeLimitSeconds: 300,
         machineDetection: true,
@@ -103,7 +104,8 @@ describe('MissionDispatcher', () => {
       status: 'failed',
       failure: 'blocked: daily call limit reached',
     });
-    expect(caller.calls).toHaveLength(0);
+    // No mission call; the caller is still told (callback leg).
+    expect(caller.calls.map((call) => call.leg)).toEqual(['callback']);
   });
 
   it('fails the mission when the call cannot be placed', async () => {
@@ -131,13 +133,13 @@ describe('MissionDispatcher', () => {
   it('turns final call statuses into failures, only while calling', async () => {
     const { subject, missions } = dispatcher();
     await missions.save(startCalling(confirmed, clock.now()));
-    await subject.onCallStatus('ms_1', 'ringing');
+    await subject.onCallStatus('ms_1', 'mission', 'ringing');
     expect((await missions.findById('ms_1'))?.status).toBe('calling');
-    await subject.onCallStatus('ms_1', 'no-answer');
+    await subject.onCallStatus('ms_1', 'mission', 'no-answer');
     expect(await missions.findById('ms_1')).toMatchObject({ status: 'failed', failure: 'no-answer' });
-    await subject.onCallStatus('ms_1', 'completed');
+    await subject.onCallStatus('ms_1', 'mission', 'completed');
     expect((await missions.findById('ms_1'))?.failure).toBe('no-answer');
-    await subject.onCallStatus('missing', 'busy');
+    await subject.onCallStatus('missing', 'mission', 'busy');
   });
 });
 
@@ -148,7 +150,14 @@ describe('report_outcome', () => {
     const missions = new MemoryMissions();
     await missions.save(startCalling(confirmed, clock.now()));
     const box = new ToolBox(missionTools({ missionId: 'ms_1', missions, clock }));
-    expect(box.specs.map((spec) => spec.name)).toEqual(['report_outcome', 'set_language', 'end_call']);
+    expect(box.specs.map((spec) => spec.name)).toEqual([
+      'press_keys',
+      'wait_silently',
+      'ask_caller',
+      'report_outcome',
+      'set_language',
+      'end_call',
+    ]);
     const call = (args: Record<string, unknown>) =>
       box.run({ id: 'c', name: 'report_outcome', arguments: args }, context);
     expect(
@@ -225,6 +234,13 @@ describe('CallSession · opening spoken by the session', () => {
     await session.onCallerSpeech('Clinic, how can I help?');
     await session.onCallerSpeech('When?');
     expect(channel.replies).toEqual(['Hello, this is Hablo. I need a check-up.', 'Great.']);
-    expect(model.requests[0]?.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
+    // The opening is spoken lazily, with the first words: the model's first request has not seen it yet,
+    // its second one has (ADR 0013).
+    expect(model.requests[0]?.messages.map((m) => m.role)).toEqual(['user']);
+    expect(model.requests[1]?.messages.slice(0, 3)).toEqual([
+      { role: 'user', text: 'Clinic, how can I help?' },
+      { role: 'assistant', text: 'Hello, this is Hablo.', toolCalls: [] },
+      { role: 'assistant', text: 'I need a check-up.', toolCalls: [] },
+    ]);
   });
 });

@@ -32,6 +32,8 @@ export interface LanguageModel {
 export interface CallChannel {
   /** Streams a piece of the reply to text-to-speech. `last` closes the reply. */
   speak(token: string, options: { readonly last: boolean; readonly language: LanguageCode }): void;
+  /** Plays DTMF tones on the line: navigating phone menus (ADR 0013). `0-9`, `*`, `#`, `w` (pause). */
+  sendDigits(digits: string): void;
   /** Switches both speech recognition and text-to-speech to another language. */
   switchLanguage(language: LanguageCode): void;
   /** Ends the ConversationRelay session (Twilio then requests the `<Connect action>` URL). */
@@ -52,8 +54,14 @@ export interface MissionRepository {
 /** What a relay session is for: the intake call, an outbound mission call, or the demo receptionist. */
 export type SessionPurpose =
   | { readonly kind: 'intake' }
-  | { readonly kind: 'mission'; readonly missionId: string }
+  | { readonly kind: OutboundLeg; readonly missionId: string }
   | { readonly kind: 'receptionist' };
+
+/**
+ * The outbound calls of a mission: to the target (`mission`), to the caller with a question while the
+ * target holds (`consult`, ADR 0011), and to the caller with the result (`callback`, ADR 0012).
+ */
+export type OutboundLeg = 'mission' | 'consult' | 'callback';
 
 /**
  * Single-use tickets that bind a WebSocket session to the signed webhook that created it (ADR 0006):
@@ -66,6 +74,7 @@ export interface TicketStore {
 }
 
 export interface PlaceCallRequest {
+  readonly leg: OutboundLeg;
   readonly to: string;
   readonly from: string;
   /** Voice webhook Twilio requests when the callee answers. */
@@ -81,6 +90,11 @@ export interface PlaceCallRequest {
 /** Places outbound phone calls (Twilio REST in production, a simulated network locally). */
 export interface OutboundCaller {
   placeCall(request: PlaceCallRequest): Promise<{ readonly callSid: string }>;
+}
+
+/** Sends text messages (Twilio Messaging in production, the simulated network locally). */
+export interface Messenger {
+  sendSms(message: { readonly to: string; readonly from: string; readonly body: string }): Promise<void>;
 }
 
 export interface Clock {

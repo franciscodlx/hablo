@@ -10,8 +10,8 @@ export interface CallInfo {
   readonly language: LanguageCode;
   /**
    * The first words of the call, guaranteed by code. `relay`: ConversationRelay already spoke it
-   * (`welcomeGreeting`). `session`: spoken at the start of the first reply, once the other person has
-   * talked: outbound calls wait for the callee's "hello" (ADR 0009).
+   * (`welcomeGreeting`). `session`: spoken right before the first words of the first spoken reply:
+   * outbound calls wait for the callee's "hello" (ADR 0009) and say nothing to phone menus (ADR 0013).
    */
   readonly greeting: string;
   readonly greetingBy?: 'relay' | 'session';
@@ -37,6 +37,11 @@ export interface CallSessionOptions {
   /** Waits before hanging up, so the goodbye is heard. Injected to keep tests instant. */
   readonly wait?: (ms: number) => Promise<void>;
   readonly maxToolRounds?: number;
+  /**
+   * `until-pound` (default): digits are collected until `#` (typing a phone number).
+   * `single`: each key is handed over at once, like a phone menu does (the demo receptionist's menu).
+   */
+  readonly digitMode?: 'until-pound' | 'single';
 }
 
 interface RunningTurn {
@@ -101,14 +106,33 @@ export class CallSession {
     return job;
   }
 
-  private async handleSpeech(sequence: number, text: string, detectedLanguage?: string): Promise<void> {
+  /**
+   * News from outside the call (ADR 0011): e.g. the caller's answer to a question Hablo asked them on
+   * another line. It is added to the conversation, clearly marked, and Hablo replies to it.
+   */
+  onNote(note: string): Promise<void> {
+    if (this.ended) return Promise.resolve();
+    this.latestSpeech += 1;
+    const sequence = this.latestSpeech;
+    this.current?.controller.abort();
+    const job = this.queue.then(() => this.handleSpeech(sequence, `[${note}]`, undefined, true));
+    this.queue = job.catch(() => undefined);
+    return job;
+  }
+
+  private async handleSpeech(
+    sequence: number,
+    text: string,
+    detectedLanguage?: string,
+    isNote = false,
+  ): Promise<void> {
     if (this.ended) return;
     await this.stopCurrentTurn();
     const words = text.trim();
     if (words === '') return;
     const detected = detectedLanguage === undefined ? null : matchLanguage(detectedLanguage);
     if (detected !== null) this.language = detected;
-    this.callerTurns += 1;
+    if (!isNote) this.callerTurns += 1;
     this.transcript.addUser(words);
     if (sequence !== this.latestSpeech) return;
     await this.startTurn();
@@ -127,6 +151,10 @@ export class CallSession {
    * Lets anyone enter a phone number exactly, even with a noisy line or a strong accent.
    */
   async onDigit(digit: string): Promise<void> {
+    if (this.options.digitMode === 'single') {
+      if (/^[0-9*#]$/u.test(digit)) await this.onCallerSpeech(`(pressed ${digit})`);
+      return;
+    }
     if (digit !== '#') {
       if (/^[0-9*]$/u.test(digit) && this.digits.length < 20) this.digits += digit;
       return;
@@ -178,6 +206,7 @@ export class CallSession {
     let spoken = '';
     let rounds = 0;
     let endReason: string | null = null;
+    let quiet = false;
 
     let closed = false;
     const closeReply = (): void => {
@@ -187,18 +216,19 @@ export class CallSession {
     };
     const say = (token: string): void => {
       if (token === '') return;
+      // The fixed opening goes before the first words actually spoken, not to a phone menu (ADR 0013).
+      if (this.pendingOpening !== null) {
+        const opening = this.pendingOpening;
+        this.pendingOpening = null;
+        this.transcript.addAssistant(opening);
+        say(`${opening} `);
+      }
       firstTokenMs ??= clock.monotonicMs() - started;
       spoken += token;
       channel.speak(token, { last: false, language: this.language });
     };
 
     try {
-      if (this.pendingOpening !== null) {
-        const opening = this.pendingOpening;
-        this.pendingOpening = null;
-        say(`${opening} `);
-        this.transcript.addAssistant(opening);
-      }
       for (; rounds < maxRounds; rounds += 1) {
         const calls = await this.modelRound(signal, say);
         if (signal.aborted) return;
@@ -212,14 +242,17 @@ export class CallSession {
             channel.switchLanguage(language);
           }
           endReason ??= outcome.effects?.endCall ?? null;
+          if (outcome.effects?.sendDigits !== undefined) channel.sendDigits(outcome.effects.sendDigits);
+          if (outcome.effects?.quiet === true) quiet = true;
         }
         if (isAborted(signal)) return;
       }
-      if (spoken.trim() === '') {
+      if (spoken.trim() === '' && !quiet) {
         const line = phrasesFor(this.language).didNotCatch;
         say(line);
         this.transcript.addAssistant(line);
       }
+      // A quiet turn still closes with an empty reply: the other side knows Hablo is done for now.
       closeReply();
     } catch (error) {
       if (signal.aborted) return;

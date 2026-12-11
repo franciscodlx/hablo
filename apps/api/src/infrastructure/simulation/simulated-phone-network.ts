@@ -4,29 +4,42 @@ import { type CallSession } from '../../application/call-session.js';
 import {
   type CallChannel,
   type Logger,
+  type Messenger,
   type OutboundCaller,
   type PlaceCallRequest,
 } from '../../application/ports.js';
 import { type LanguageCode } from '../../domain/language.js';
-import { postTwilioForm, SimulatedCall, type SimulatorEndpoint } from './simulated-call.js';
+import { postTwilioForm, type Reply, SimulatedCall, type SimulatorEndpoint } from './simulated-call.js';
 
 /** How a simulated callee answers: a person, an answering machine, or nobody. */
 export type AnswerScenario = 'human' | 'machine' | 'no-answer' | 'busy';
 
-/** One exchange of the simulated call, for transcripts in the demo and the tests. */
+/** One exchange of a simulated call, for transcripts in the demo and the tests. */
 export interface TranscriptLine {
   readonly speaker: 'hablo' | 'callee';
   readonly text: string;
 }
 
+export interface SimulatedSms {
+  readonly to: string;
+  readonly from: string;
+  readonly body: string;
+}
+
 export interface SimulatedNetworkOptions extends SimulatorEndpoint {
-  /** Builds the in-process callee (the demo receptionist) speaking through `channel`. */
-  readonly openCallee: (channel: CallChannel) => CallSession;
+  /**
+   * Builds the in-process callee of a call: the demo receptionist for mission calls, the simulated
+   * caller for consults and callbacks.
+   */
+  readonly openCallee: (channel: CallChannel, request: PlaceCallRequest) => Promise<CallSession>;
   readonly logger: Logger;
-  readonly scenario?: (to: string) => AnswerScenario;
+  readonly scenario?: (request: PlaceCallRequest) => AnswerScenario;
   readonly ringMs?: number;
   readonly maxTurns?: number;
-  readonly onLine?: (callSid: string, line: TranscriptLine) => void;
+  /** How long the callee waits while Hablo is silent (on hold, consulting the caller). */
+  readonly holdMs?: number;
+  readonly onLine?: (request: PlaceCallRequest, line: TranscriptLine) => void;
+  readonly onSms?: (sms: SimulatedSms) => void;
 }
 
 /** Collects what the in-process callee says, reply by reply. */
@@ -48,6 +61,10 @@ class CalleeChannel implements CallChannel {
       this.resolveReply?.(reply);
       this.resolveReply = null;
     }
+  }
+
+  sendDigits(): void {
+    // The simulated callee never presses keys.
   }
 
   switchLanguage(): void {
@@ -73,11 +90,14 @@ class CalleeChannel implements CallChannel {
 }
 
 /**
- * A phone network in a box (ADR 0008): `placeCall` answers Hablo's outbound call through the real
- * webhook and relay socket, and puts the demo receptionist on the other end, in-process. Two AI agents
- * talk in text, end to end, without Twilio. Final statuses go to the status callback like Twilio's.
+ * A phone network in a box (ADR 0008): `placeCall` answers Hablo's outbound calls through the real
+ * webhook and relay socket and puts an in-process agent on the other end: two AI agents talk in text,
+ * end to end, without Twilio. It forwards Hablo's keypad tones to the callee (phone menus), waits while
+ * Hablo holds silently, posts final statuses to the status callback, and keeps the SMS Hablo sends.
  */
-export class SimulatedPhoneNetwork implements OutboundCaller {
+export class SimulatedPhoneNetwork implements OutboundCaller, Messenger {
+  readonly sms: SimulatedSms[] = [];
+
   constructor(private readonly options: SimulatedNetworkOptions) {}
 
   placeCall(request: PlaceCallRequest): Promise<{ readonly callSid: string }> {
@@ -91,10 +111,16 @@ export class SimulatedPhoneNetwork implements OutboundCaller {
     return Promise.resolve({ callSid });
   }
 
+  sendSms(message: SimulatedSms): Promise<void> {
+    this.sms.push(message);
+    this.options.onSms?.(message);
+    return Promise.resolve();
+  }
+
   private async run(callSid: string, request: PlaceCallRequest): Promise<void> {
-    const { ringMs = 50, maxTurns = 16 } = this.options;
+    const { ringMs = 50, maxTurns = 20 } = this.options;
     await new Promise((resolve) => setTimeout(resolve, ringMs));
-    const scenario = this.options.scenario?.(request.to) ?? 'human';
+    const scenario = this.options.scenario?.(request) ?? 'human';
     if (scenario === 'busy' || scenario === 'no-answer') {
       await this.status(request, callSid, scenario, 0);
       return;
@@ -110,35 +136,60 @@ export class SimulatedPhoneNetwork implements OutboundCaller {
       answeredBy: scenario === 'machine' ? 'machine_start' : 'human',
     });
     if (twiml !== null) {
-      await this.converse(callSid, call, maxTurns);
+      await this.converse(request, call, maxTurns);
       await call.hangUp();
     }
     await this.status(request, callSid, 'completed', Math.round((performance.now() - started) / 1000));
   }
 
-  /** Relays words between Hablo (over the socket) and the in-process callee until one hangs up. */
-  private async converse(callSid: string, call: SimulatedCall, maxTurns: number): Promise<void> {
+  /** Relays words and keys between Hablo (over the socket) and the in-process callee until one hangs up. */
+  private async converse(request: PlaceCallRequest, call: SimulatedCall, maxTurns: number): Promise<void> {
     const channel = new CalleeChannel();
-    const callee = this.options.openCallee(channel);
+    const callee = await this.options.openCallee(channel, request);
     const line = (speaker: TranscriptLine['speaker'], text: string): void => {
-      this.options.onLine?.(callSid, { speaker, text });
+      this.options.onLine?.(request, { speaker, text });
     };
 
-    // The callee picks up and speaks first (its greeting); Hablo answers with its opening.
+    // The callee picks up and speaks first (its greeting or phone menu).
     let calleeWords = callee.messages[0]?.role === 'assistant' ? callee.messages[0].text : 'Hello?';
     for (let turn = 0; turn < maxTurns; turn += 1) {
       line('callee', calleeWords);
-      const reply = await call.say(calleeWords, 'en-US');
-      if (reply.silent) break;
-      line('hablo', reply.text);
+      const heard = await this.hearHablo(call, () => call.say(calleeWords));
+      if (heard === null) break;
+      if (heard.text !== '') line('hablo', heard.text);
+      if (heard.digits !== '') line('hablo', `(presses ${heard.digits})`);
       if (call.ended !== null || channel.hasEnded()) break;
-      calleeWords = await channel.reply(() => callee.onCallerSpeech(reply.text));
+
+      calleeWords = await channel.reply(async () => {
+        if (heard.text !== '') await callee.onCallerSpeech(heard.text);
+        for (const digit of heard.digits) await callee.onDigit(digit);
+      });
       if (calleeWords.trim() === '' || channel.hasEnded()) {
         if (calleeWords.trim() !== '') line('callee', calleeWords);
         break;
       }
     }
     await callee.close();
+  }
+
+  /**
+   * What Hablo says or presses next. A quiet reply with no keys (on hold, waiting for the caller's
+   * answer) means "keep listening": the callee waits for Hablo to come back. `null` when the call is over.
+   */
+  private async hearHablo(
+    call: SimulatedCall,
+    first: () => Promise<Reply>,
+  ): Promise<{ readonly text: string; readonly digits: string } | null> {
+    const deadline = performance.now() + (this.options.holdMs ?? 120_000);
+    let reply = await first();
+    for (;;) {
+      if (reply.silent) return null;
+      const digits = call.takeDigits();
+      if (reply.text !== '' || digits !== '' || call.ended !== null) return { text: reply.text, digits };
+      const left = deadline - performance.now();
+      if (left <= 0) return null;
+      reply = await call.nextReply(left);
+    }
   }
 
   private async status(

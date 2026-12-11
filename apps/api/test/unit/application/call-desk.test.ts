@@ -62,8 +62,8 @@ function setup(
         dailyLimit: 5,
       },
       from: '+15550001111',
-      answerUrl: (id) => `https://hablo.example/twilio/outbound?mission=${id}`,
-      statusCallbackUrl: (id) => `https://hablo.example/twilio/outbound/status?mission=${id}`,
+      answerUrl: (id, leg) => `https://hablo.example/twilio/outbound?mission=${id}&leg=${leg}`,
+      statusCallbackUrl: (id, leg) => `https://hablo.example/twilio/outbound/status?mission=${id}&leg=${leg}`,
       ringTimeoutSeconds: 25,
       timeLimitSeconds: 600,
       machineDetection: true,
@@ -145,7 +145,7 @@ describe('CallDesk · intake', () => {
     expect(dialed).toMatchObject({ status: 'calling', outboundCallSid: 'CAout1', attempts: 1 });
     expect(caller.calls[0]).toMatchObject({
       to: '+14155550134',
-      answerUrl: 'https://hablo.example/twilio/outbound?mission=ms_1',
+      answerUrl: 'https://hablo.example/twilio/outbound?mission=ms_1&leg=mission',
     });
     expect(await desk.release('CAintake')).toBeNull();
   });
@@ -163,7 +163,9 @@ describe('CallDesk · mission calls (ADR 0009)', () => {
   it('connects without a welcome greeting: Hablo waits for the callee to speak', async () => {
     const { desk, missions } = setup();
     await missions.save(startCalling(confirmMission(mission(), clock.now()), clock.now()));
-    expect(await desk.answerMission({ callSid: 'CAout', missionId: 'ms_1', answeredBy: 'human' })).toEqual({
+    expect(
+      await desk.answerOutbound({ callSid: 'CAout', missionId: 'ms_1', leg: 'mission', answeredBy: 'human' }),
+    ).toEqual({
       kind: 'connect',
       ticket: 'ticket-CAout',
       language: 'en-US',
@@ -175,7 +177,7 @@ describe('CallDesk · mission calls (ADR 0009)', () => {
     const model = new ScriptedModel([[text("I'd like to book a check-up.")]]);
     const { desk, missions } = setup({ model });
     await missions.save(startCalling(confirmMission(mission(), clock.now()), clock.now()));
-    await desk.answerMission({ callSid: 'CAout', missionId: 'ms_1', answeredBy: undefined });
+    await desk.answerOutbound({ callSid: 'CAout', missionId: 'ms_1', leg: 'mission', answeredBy: undefined });
     const channel = new RecordingChannel();
     const opened = await desk.open(
       { callSid: 'CAout', from: '+15550001111', ticket: 'ticket-CAout' },
@@ -187,6 +189,9 @@ describe('CallDesk · mission calls (ADR 0009)', () => {
     expect(channel.replies).toEqual([`${outboundOpening('en-US', 'Ana Ruiz')} I'd like to book a check-up.`]);
     expect(model.requests[0]?.system).toContain('MISSION BRIEF');
     expect(model.requests[0]?.tools.map((t) => t.name)).toEqual([
+      'press_keys',
+      'wait_silently',
+      'ask_caller',
       'report_outcome',
       'set_language',
       'end_call',
@@ -197,7 +202,12 @@ describe('CallDesk · mission calls (ADR 0009)', () => {
     const { desk, missions } = setup();
     await missions.save(startCalling(confirmMission(mission(), clock.now()), clock.now()));
     expect(
-      await desk.answerMission({ callSid: 'CAout', missionId: 'ms_1', answeredBy: 'machine_start' }),
+      await desk.answerOutbound({
+        callSid: 'CAout',
+        missionId: 'ms_1',
+        leg: 'mission',
+        answeredBy: 'machine_start',
+      }),
     ).toEqual({
       kind: 'hangup',
     });
@@ -206,13 +216,17 @@ describe('CallDesk · mission calls (ADR 0009)', () => {
 
   it('hangs up when the mission is not being called, or Hablo is at capacity', async () => {
     const { desk, missions } = setup({ maxConcurrentCalls: 1 });
-    expect(await desk.answerMission({ callSid: 'CAout', missionId: 'nope', answeredBy: 'human' })).toEqual({
+    expect(
+      await desk.answerOutbound({ callSid: 'CAout', missionId: 'nope', leg: 'mission', answeredBy: 'human' }),
+    ).toEqual({
       kind: 'hangup',
     });
     await missions.save(startCalling(confirmMission(mission(), clock.now()), clock.now()));
     desk.answer({ callSid: 'CA1', from: '+1' });
     await desk.open({ callSid: 'CA1', from: '+1', ticket: 'ticket-CA1' }, new RecordingChannel());
-    expect(await desk.answerMission({ callSid: 'CAout', missionId: 'ms_1', answeredBy: 'human' })).toEqual({
+    expect(
+      await desk.answerOutbound({ callSid: 'CAout', missionId: 'ms_1', leg: 'mission', answeredBy: 'human' }),
+    ).toEqual({
       kind: 'hangup',
     });
     expect(await missions.findById('ms_1')).toMatchObject({ status: 'failed', failure: 'hablo-busy' });
@@ -221,7 +235,7 @@ describe('CallDesk · mission calls (ADR 0009)', () => {
   it('refuses to open a mission session for a mission that is no longer calling', async () => {
     const { desk, missions } = setup();
     await missions.save(startCalling(confirmMission(mission(), clock.now()), clock.now()));
-    await desk.answerMission({ callSid: 'CAout', missionId: 'ms_1', answeredBy: 'human' });
+    await desk.answerOutbound({ callSid: 'CAout', missionId: 'ms_1', leg: 'mission', answeredBy: 'human' });
     await missions.save({ ...(await missions.findById('ms_1'))!, status: 'failed' });
     expect(
       await desk.open({ callSid: 'CAout', from: '+1', ticket: 'ticket-CAout' }, new RecordingChannel()),

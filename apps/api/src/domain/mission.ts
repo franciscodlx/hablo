@@ -17,8 +17,10 @@ export type OutcomeStatus = 'achieved' | 'partial' | 'not_achieved' | 'needs_cal
 
 export interface MissionOutcome {
   readonly status: OutcomeStatus;
-  /** One or two sentences, in English, for the caller ("Booked Tuesday 9 AM with Dr. Lee"). */
+  /** One or two sentences, in English ("Booked Tuesday 9 AM with Dr. Lee"). */
   readonly summary: string;
+  /** The same, in the caller's language: read on the callback and sent by SMS (ADR 0012). */
+  readonly callerSummary: string;
   /** Concrete facts obtained: dates, prices, confirmation numbers, what they asked for. */
   readonly details: readonly string[];
 }
@@ -56,7 +58,21 @@ export interface Mission extends MissionDraft {
   /** Why the call could not be made or completed (`no-answer`, `busy`, `voicemail`, `blocked: …`). */
   readonly failure: string | null;
   readonly finishedAt: string | null;
+  /** Questions Hablo asked the caller during the mission call (ADR 0011). */
+  readonly consults: readonly Consult[];
+  /** When the caller was told the result (callback + SMS, ADR 0012); `null` until then. */
+  readonly notifiedAt: string | null;
 }
+
+export interface Consult {
+  readonly question: string;
+  readonly answer: string | null;
+  /** `asked` → `answered` | `unreachable`. */
+  readonly status: 'asked' | 'answered' | 'unreachable';
+  readonly askedAt: string;
+}
+
+const MAX_CONSULTS = 2;
 
 export class MissionError extends Error {
   constructor(readonly problems: readonly string[]) {
@@ -113,6 +129,8 @@ export function draftMission(input: {
     outcome: null,
     failure: null,
     finishedAt: null,
+    consults: [],
+    notifiedAt: null,
   };
 }
 
@@ -164,12 +182,14 @@ export function recordOutcome(mission: Mission, outcome: MissionOutcome, now: Da
     throw new MissionError([`a ${mission.status} mission cannot record an outcome`]);
   const summary = outcome.summary.trim();
   if (summary === '') throw new MissionError(['summary is required']);
+  const callerSummary = outcome.callerSummary.trim() === '' ? summary : outcome.callerSummary.trim();
   return {
     ...mission,
     status: 'completed',
     outcome: {
       status: outcome.status,
       summary: summary.slice(0, MAX_TEXT),
+      callerSummary: callerSummary.slice(0, MAX_TEXT),
       details: outcome.details.slice(0, MAX_DETAILS).map((detail) => detail.slice(0, MAX_TEXT)),
     },
     failure: null,
@@ -183,4 +203,52 @@ export function failMission(mission: Mission, reason: string, now: Date): Missio
   if (mission.status !== 'calling' && mission.status !== 'confirmed')
     throw new MissionError([`a ${mission.status} mission cannot fail`]);
   return { ...mission, status: 'failed', failure: reason, finishedAt: now.toISOString() };
+}
+
+/** Hablo puts the target on hold and asks the caller a question (ADR 0011). One open question at a time. */
+export function askCaller(mission: Mission, question: string, now: Date): Mission {
+  if (mission.status !== 'calling') throw new MissionError([`a ${mission.status} mission cannot consult`]);
+  const text = question.trim();
+  if (text === '') throw new MissionError(['question is required']);
+  if (mission.consults.some((consult) => consult.status === 'asked'))
+    throw new MissionError(['a question is already waiting for the caller']);
+  if (mission.consults.length >= MAX_CONSULTS)
+    throw new MissionError([`at most ${MAX_CONSULTS} questions per call: decide or report needs_caller`]);
+  return {
+    ...mission,
+    consults: [
+      ...mission.consults,
+      { question: text.slice(0, MAX_TEXT), answer: null, status: 'asked', askedAt: now.toISOString() },
+    ],
+  };
+}
+
+/** The open question got an answer, or the caller could not be reached (`answer` null). */
+export function settleConsult(mission: Mission, answer: string | null): Mission {
+  const index = mission.consults.findIndex((consult) => consult.status === 'asked');
+  if (index < 0) throw new MissionError(['there is no open question']);
+  const text = answer?.trim() ?? '';
+  const consults = mission.consults.map((consult, at) =>
+    at === index
+      ? {
+          ...consult,
+          answer: text === '' ? null : text.slice(0, MAX_TEXT),
+          status: text === '' ? ('unreachable' as const) : ('answered' as const),
+        }
+      : consult,
+  );
+  return { ...mission, consults };
+}
+
+export function openConsult(mission: Mission): Consult | null {
+  return mission.consults.find((consult) => consult.status === 'asked') ?? null;
+}
+
+/** The mission is over (completed or failed) and the caller has not been told yet. */
+export function needsNotification(mission: Mission): boolean {
+  return (mission.status === 'completed' || mission.status === 'failed') && mission.notifiedAt === null;
+}
+
+export function markNotified(mission: Mission, now: Date): Mission {
+  return { ...mission, notifiedAt: now.toISOString() };
 }

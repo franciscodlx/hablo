@@ -1,9 +1,11 @@
 /**
- * `pnpm demo`: the whole Hablo flow in text, through the real server.
+ * `pnpm demo`: the whole Hablo flow in text, through the real server and the simulated phone network.
  *   1. Ana calls Hablo in Spanish and asks it to book a check-up at an English-speaking clinic.
- *   2. She hangs up; Hablo dials the clinic (simulated phone network) and talks to its receptionist.
- *   3. The mission ends with an outcome.
- * Uses Muse when MUSE_API_KEY is set (both agents), otherwise the offline rule brain.
+ *   2. She hangs up. Hablo calls the clinic: presses 1 in the phone menu, talks to the receptionist.
+ *   3. The clinic needs Ana's date of birth: Hablo puts them on hold and calls Ana on another line.
+ *   4. Back on the clinic line with the answer, Hablo books the slot and reports the outcome.
+ *   5. Hablo texts Ana the result and calls her back, in Spanish.
+ * Uses Muse when MUSE_API_KEY is set (every agent), otherwise the offline rule brain.
  */
 import { startLocalServer } from './lib/local-server.js';
 import { SimulatedCall } from './lib/twilio-simulator.js';
@@ -15,6 +17,13 @@ const lines = [
   'No, eso es todo, gracias.',
 ];
 
+const LEG_LABEL = {
+  mission: '☎️  Hablo → clinic',
+  consult: '❓ Hablo → Ana (consult)',
+  callback: '📲 Hablo → Ana (callback)',
+};
+let currentLeg = '';
+
 const useMuse = (process.env['MUSE_API_KEY'] ?? '').trim() !== '' && process.env['LLM_PROVIDER'] !== 'rules';
 const server = await startLocalServer({
   env: useMuse
@@ -24,13 +33,21 @@ const server = await startLocalServer({
         ...(process.env['MUSE_MODEL'] === undefined ? {} : { MUSE_MODEL: process.env['MUSE_MODEL'] }),
       }
     : {},
-  onLine: (_callSid, line) => {
-    console.log(line.speaker === 'hablo' ? `   🤖 Hablo: ${line.text}` : `   🏥 Clinic: ${line.text}`);
+  onLine: (request, line) => {
+    if (currentLeg !== request.leg) {
+      currentLeg = request.leg;
+      console.log(`\n${LEG_LABEL[request.leg]}`);
+    }
+    const who = line.speaker === 'hablo' ? '🤖 Hablo' : request.leg === 'mission' ? '🏥 Clinic' : '👩 Ana';
+    console.log(`   ${who}: ${line.text}`);
+  },
+  onSms: (sms) => {
+    console.log(`\n💬 SMS to ${sms.to}: ${sms.body}`);
   },
 });
 
 const brain = server.config.llm === 'muse' ? `Muse (${server.config.MUSE_MODEL})` : 'offline rules';
-console.log(`\nHablo demo · brain: ${brain} · outbound: simulated phone network\n`);
+console.log(`\nHablo demo · brain: ${brain} · phone network: simulated\n`);
 
 try {
   // 1. The intake call.
@@ -40,7 +57,7 @@ try {
     from: CALLER,
     onToken: (token) => process.stdout.write(token),
   });
-  console.log(`☎️  ${CALLER} calls Hablo`);
+  console.log(`📞 ${CALLER} (Ana) calls Hablo`);
   console.log(`🤖 ${twiml.greeting}\n`);
   for (const line of lines) {
     if (call.ended !== null) break;
@@ -51,27 +68,23 @@ try {
   }
   await call.whenEnded();
   await call.closed;
-  console.log('📞 Ana hangs up. Hablo dials the clinic…\n');
+  console.log('📞 Ana hangs up.');
 
-  // 2. The outbound call runs on its own; wait for the mission to finish.
-  const deadline = Date.now() + 120_000;
-  let [mission] = await server.container.missions.recent(1);
-  while (
-    mission !== undefined &&
-    ['confirmed', 'calling'].includes(mission.status) &&
-    Date.now() < deadline
-  ) {
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    [mission] = await server.container.missions.recent(1);
-  }
+  // 2–5 run on their own: wait until the mission is over, Ana was told, and every line is free.
+  const deadline = Date.now() + 180_000;
+  const busy = async (): Promise<boolean> => {
+    const [mission] = await server.container.missions.recent(1);
+    return mission?.notifiedAt === null || server.container.http.desk.activeCalls > 0;
+  };
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  while ((await busy()) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+  await new Promise((resolve) => setTimeout(resolve, 300));
 
-  while (server.container.http.desk.activeCalls > 0 && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-
-  // 3. The result.
+  const [mission] = await server.container.missions.recent(1);
   console.log(`\n🗂  Mission ${mission?.id ?? '?'}: ${mission?.status ?? 'none'}`);
   if (mission?.outcome) console.log(`   ${mission.outcome.status}: ${mission.outcome.summary}`);
+  for (const consult of mission?.consults ?? [])
+    console.log(`   asked Ana: ${consult.question} → ${consult.answer ?? consult.status}`);
   if (mission?.failure) console.log(`   failure: ${mission.failure}`);
   console.log('\n📈 Latency:', JSON.stringify(server.container.http.latency()));
 } finally {

@@ -38,6 +38,11 @@ const schema = z.object({
     .enum(['true', 'false'])
     .default('true')
     .transform((value) => value === 'true'),
+  /** Result summary by SMS when a mission ends (ADR 0012). */
+  SMS_ENABLED: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((value) => value === 'true'),
   /** Where the simulated phone network reaches this server (default: loopback on PORT). */
   SIMULATED_NETWORK_URL: optional,
 

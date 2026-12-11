@@ -3,13 +3,18 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { startLocalServer, type LocalServer } from '../../scripts/lib/local-server.js';
 import { SimulatedCall } from '../../scripts/lib/twilio-simulator.js';
+import { type OutboundLeg, type PlaceCallRequest } from '../../src/application/ports.js';
+import { DEMO_CLINIC } from '../../src/application/receptionist.js';
+import { type Mission } from '../../src/domain/mission.js';
 import {
   type AnswerScenario,
+  type SimulatedSms,
   type TranscriptLine,
 } from '../../src/infrastructure/simulation/simulated-phone-network.js';
-import { type Mission } from '../../src/domain/mission.js';
 import { twilioSignature } from '../../src/shared/twilio-signature.js';
 import { instant } from '../support/fakes.js';
+
+type Line = TranscriptLine & { readonly leg: OutboundLeg };
 
 let server: LocalServer | null = null;
 afterEach(async () => {
@@ -17,16 +22,19 @@ afterEach(async () => {
   server = null;
 });
 
-async function settled(local: LocalServer, timeoutMs = 10_000): Promise<Mission> {
+const activeCalls = (local: LocalServer): number => local.container.http.desk.activeCalls;
+
+/** Waits until the mission is over, the caller was told, and every line is free. */
+async function settled(local: LocalServer, timeoutMs = 15_000): Promise<Mission> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const [mission] = await local.container.missions.recent(1);
-    if (
-      mission !== undefined &&
-      !['draft', 'confirmed', 'calling'].includes(mission.status) &&
-      local.container.http.desk.activeCalls === 0
-    )
-      return mission;
+    const over = mission !== undefined && ['completed', 'failed', 'cancelled'].includes(mission.status);
+    if (over && mission.notifiedAt !== null && local.container.http.desk.activeCalls === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      // Read through a function: the count can change during the await (TypeScript would narrow it).
+      if (activeCalls(local) === 0) return (await local.container.missions.recent(1))[0]!;
+    }
     if (Date.now() > deadline) throw new Error(`mission still ${mission?.status ?? 'missing'}`);
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
@@ -48,81 +56,160 @@ async function intake(local: LocalServer): Promise<void> {
   await call.closed;
 }
 
-async function start(scenario: AnswerScenario = 'human', lines: TranscriptLine[] = []): Promise<LocalServer> {
-  server = await startLocalServer({
-    wait: instant,
-    scenario: () => scenario,
-    onLine: (_sid, line) => lines.push(line),
-  });
-  return server;
+interface Harness {
+  readonly local: LocalServer;
+  readonly lines: Line[];
+  readonly sms: SimulatedSms[];
 }
 
-describe('the outbound mission call (ADR 0009), through the simulated phone network', () => {
-  it('Hablo calls the clinic in English, books the slot and records the outcome', async () => {
-    const lines: TranscriptLine[] = [];
-    const local = await start('human', lines);
+async function start(
+  scenario: (request: PlaceCallRequest) => AnswerScenario = () => 'human',
+  env: NodeJS.ProcessEnv = {},
+): Promise<Harness> {
+  const lines: Line[] = [];
+  const sms: SimulatedSms[] = [];
+  server = await startLocalServer({
+    env,
+    wait: instant,
+    scenario,
+    holdMs: 5000,
+    onLine: (placed, line) => lines.push({ ...line, leg: placed.leg }),
+    onSms: (message) => sms.push(message),
+  });
+  return { local: server, lines, sms };
+}
+
+const of = (lines: readonly Line[], leg: OutboundLeg): Line[] => lines.filter((line) => line.leg === leg);
+
+describe('a whole mission through the simulated phone network', () => {
+  it('menu → booking → live consult with Ana → outcome → SMS and callback in Spanish', async () => {
+    const { local, lines, sms } = await start();
     await intake(local);
     const mission = await settled(local);
 
     expect(mission).toMatchObject({
       status: 'completed',
       requesterName: 'Ana Ruiz',
-      targetLanguage: 'en-US',
       attempts: 1,
-      outcome: { status: 'achieved', summary: 'Booked Tuesday at 9:00 AM, confirmation SF-4821.' },
+      outcome: {
+        status: 'achieved',
+        summary: 'Booked Tuesday at 9:00 AM, confirmation SF-4821.',
+        callerSummary: 'Quedó tu cita el martes a las 9:00 AM, confirmación SF-4821.',
+        details: ['Tuesday at 9:00 AM', 'SF-4821'],
+      },
+      consults: [{ question: "What is the patient's date of birth?", status: 'answered' }],
     });
-    expect(mission.outboundCallSid).toMatch(/^CA/u);
-    expect(lines[0]).toEqual({
-      speaker: 'callee',
-      text: 'Sunrise Family Clinic, this is Maya speaking. How can I help you?',
-    });
-    expect(lines[1]?.speaker).toBe('hablo');
-    expect(lines[1]?.text).toMatch(
-      /^Hello, this is Hablo, an AI assistant calling on behalf of Ana Ruiz\. I'm calling to/u,
+    expect(mission.notifiedAt).not.toBeNull();
+
+    // The phone menu: Hablo presses 1 and says nothing to the recording (ADR 0013).
+    const clinic = of(lines, 'mission');
+    expect(clinic.slice(0, 3)).toEqual([
+      { leg: 'mission', speaker: 'callee', text: DEMO_CLINIC.greeting },
+      { leg: 'mission', speaker: 'hablo', text: '(presses 1)' },
+      { leg: 'mission', speaker: 'callee', text: DEMO_CLINIC.maya },
+    ]);
+    expect(clinic[3]?.text).toMatch(
+      /^Hello, this is Hablo, an AI assistant calling on behalf of Ana Ruiz\. /u,
     );
-    expect(lines.at(-1)?.text).toMatch(/goodbye/iu);
+    expect(clinic.map((line) => line.text)).toContain(
+      'Thank you for waiting. The date of birth is February 1, 1960.',
+    );
+
+    // The live consult, in Spanish, while the clinic holds (ADR 0011).
+    const consult = of(lines, 'consult');
+    expect(consult[0]).toMatchObject({ speaker: 'callee', text: '¿Bueno?' });
+    expect(consult[1]?.text).toMatch(
+      /^Hola Ana Ruiz, soy Hablo\. Estoy en la llamada con .+ ¿Cuál es tu fecha de nacimiento\?$/u,
+    );
+    expect(consult[2]).toMatchObject({ speaker: 'callee', text: 'Nací el 1 de febrero de 1960.' });
+
+    // The result: SMS and callback in Spanish (ADR 0012).
+    expect(sms).toEqual([
+      {
+        to: '+525512345678',
+        from: '+15550001111',
+        body: 'Hablo: tu llamada a la clínica Sunrise. Quedó tu cita el martes a las 9:00 AM, confirmación SF-4821. (Tuesday at 9:00 AM · SF-4821)',
+      },
+    ]);
+    const callback = of(lines, 'callback');
+    expect(callback[1]?.text).toMatch(
+      /^Hola Ana Ruiz, soy Hablo, te llamo con el resultado de tu llamada a la clínica Sunrise\. Quedó tu cita/u,
+    );
   });
 
-  it('hangs up on an answering machine and fails the mission as voicemail', async () => {
-    const local = await start('machine');
+  it('carries on when Ana cannot be reached for the consult', async () => {
+    const { local, lines } = await start((placed) => (placed.leg === 'consult' ? 'no-answer' : 'human'));
+    await intake(local);
+    const mission = await settled(local);
+    expect(mission.consults).toMatchObject([{ status: 'unreachable', answer: null }]);
+    expect(of(lines, 'consult')).toEqual([]);
+    expect(mission).toMatchObject({
+      status: 'completed',
+      outcome: {
+        status: 'needs_caller',
+        callerSummary: 'La clínica necesita tu fecha de nacimiento para confirmar la cita.',
+      },
+    });
+    expect(of(lines, 'mission').map((line) => line.text)).toContainEqual(
+      expect.stringMatching(/^I'm sorry, I couldn't reach Ana Ruiz\. I'll ask them to call you back\./u),
+    );
+  });
+
+  it('hangs up on an answering machine, then tells Ana by SMS and callback', async () => {
+    const { local, sms, lines } = await start((placed) => (placed.leg === 'mission' ? 'machine' : 'human'));
     await intake(local);
     expect(await settled(local)).toMatchObject({ status: 'failed', failure: 'voicemail' });
+    expect(sms[0]?.body).toBe(
+      'Hablo: no pude completar tu llamada a la clínica Sunrise: entró el buzón de voz. Llámame de nuevo para reintentar.',
+    );
+    expect(of(lines, 'callback')[1]?.text).toMatch(
+      /Lo siento, no pude completarla: entró el buzón de voz\./u,
+    );
   });
 
   it.each([
     ['busy', 'busy'],
     ['no-answer', 'no-answer'],
   ] as const)('reports %s from the status callback', async (scenario, failure) => {
-    const local = await start(scenario);
+    const { local } = await start((placed) => (placed.leg === 'mission' ? scenario : 'human'));
     await intake(local);
     expect(await settled(local)).toMatchObject({ status: 'failed', failure });
   });
 
-  it('rejects unsigned outbound webhooks, and requires the mission id', async () => {
-    const local = await start();
+  it('skips the SMS when it is disabled, and still calls back', async () => {
+    const { local, sms, lines } = await start(() => 'human', { SMS_ENABLED: 'false' });
+    await intake(local);
+    await settled(local);
+    expect(sms).toEqual([]);
+    expect(of(lines, 'callback').length).toBeGreaterThan(0);
+  });
+});
+
+describe('outbound webhooks', () => {
+  it('rejects unsigned requests, and requires the mission and a valid leg', async () => {
+    const { local } = await start();
     await request(local.url)
       .post('/twilio/outbound?mission=ms_1')
       .type('form')
       .send({ CallSid: 'CA1' })
       .expect(403);
-    const url = `${local.url}/twilio/outbound`;
-    await request(local.url)
-      .post('/twilio/outbound')
-      .set('X-Twilio-Signature', twilioSignature(local.authToken, url, { CallSid: 'CA1' }))
-      .type('form')
-      .send({ CallSid: 'CA1' })
-      .expect(400);
-    const statusUrl = `${local.url}/twilio/outbound/status`;
-    await request(local.url)
-      .post('/twilio/outbound/status')
-      .set('X-Twilio-Signature', twilioSignature(local.authToken, statusUrl, { CallStatus: 'busy' }))
-      .type('form')
-      .send({ CallStatus: 'busy' })
-      .expect(204);
+    const post = (path: string, params: Record<string, string>) =>
+      request(local.url)
+        .post(path)
+        .set('X-Twilio-Signature', twilioSignature(local.authToken, `${local.url}${path}`, params))
+        .type('form')
+        .send(params);
+    await post('/twilio/outbound', { CallSid: 'CA1' }).expect(400);
+    await post('/twilio/outbound?mission=ms_1&leg=party', { CallSid: 'CA1' }).expect(400);
+    const unknown = await post('/twilio/outbound?mission=ms_x&leg=callback', { CallSid: 'CA1' }).expect(200);
+    expect(unknown.text).toContain('<Hangup/>');
+    await post('/twilio/outbound/status', { CallStatus: 'busy' }).expect(204);
+    await post('/twilio/outbound/status?mission=ms_x&leg=consult', { CallStatus: 'no-answer' }).expect(204);
+    await post('/twilio/outbound/status?mission=ms_x&leg=callback', { CallStatus: 'completed' }).expect(204);
   });
 
-  it('answers the demo receptionist number with the clinic', async () => {
-    const local = await start();
+  it('answers the demo receptionist number with its phone menu', async () => {
+    const { local } = await start();
     const params = { CallSid: 'CArecep', From: '+15550001111' };
     const response = await request(local.url)
       .post('/twilio/receptionist')
@@ -130,7 +217,7 @@ describe('the outbound mission call (ADR 0009), through the simulated phone netw
       .type('form')
       .send(params)
       .expect(200);
-    expect(response.text).toContain('welcomeGreeting="Sunrise Family Clinic, this is Maya speaking.');
+    expect(response.text).toContain(`welcomeGreeting="${DEMO_CLINIC.greeting}"`);
     await request(local.url)
       .post('/twilio/receptionist')
       .set(

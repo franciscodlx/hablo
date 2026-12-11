@@ -67,6 +67,11 @@ export class RecordingChannel implements CallChannel {
   readonly spoken: Spoken[] = [];
   readonly languages: LanguageCode[] = [];
   readonly ends: Readonly<Record<string, unknown>>[] = [];
+  readonly digits: string[] = [];
+
+  sendDigits(digits: string): void {
+    this.digits.push(digits);
+  }
 
   speak(token: string, options: { readonly last: boolean; readonly language: LanguageCode }): void {
     this.spoken.push({ token, ...options });
