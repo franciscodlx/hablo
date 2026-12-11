@@ -84,10 +84,15 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
   const store = new SqliteMissionRepository(config.DATABASE_PATH);
   const missions = new LiveMissionRepository(store, feed);
   const latency = new LatencyWindow();
+  // Without a Twilio account the simulated network still signs every webhook, with a token only this
+  // process knows: signatures stay enforced in the public showcase (ADR 0016).
+  const authToken =
+    config.TWILIO_AUTH_TOKEN ??
+    (config.OUTBOUND_MODE === 'simulated' ? randomBytes(32).toString('hex') : undefined);
   const endpoint = {
     serverUrl: config.SIMULATED_NETWORK_URL ?? `http://127.0.0.1:${config.PORT}`,
     publicBaseUrl: config.PUBLIC_BASE_URL,
-    ...(config.TWILIO_AUTH_TOKEN === undefined ? {} : { authToken: config.TWILIO_AUTH_TOKEN }),
+    ...(authToken === undefined ? {} : { authToken }),
   };
   // Text calls from the browser need the simulated network: its consults and callbacks ring the browser.
   const webPhone = config.OUTBOUND_MODE === 'simulated' ? new WebPhone(endpoint, log) : undefined;
@@ -106,7 +111,7 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
 
   // The simulated network needs the desk (its callees) and the desk needs the dispatcher: bound lazily.
   let desk: CallDesk | null = null;
-  const line = phoneLine(config, log, overrides, webPhone, async (channel, request) => {
+  const line = phoneLine(config, endpoint, log, overrides, webPhone, async (channel, request) => {
     if (desk === null) throw new Error('desk not ready');
     if (request.leg === 'mission') return desk.openLocalReceptionist(channel);
     const missionId = new URL(request.answerUrl).searchParams.get('mission') ?? '';
@@ -131,6 +136,8 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
         demoNumber: config.DEMO_RECEPTIONIST_NUMBER ?? null,
         allowedPrefixes: config.OUTBOUND_ALLOWED_PREFIXES,
         dailyLimit: config.OUTBOUND_DAILY_LIMIT,
+        globalDailyLimit: config.OUTBOUND_GLOBAL_DAILY_LIMIT,
+        ...(config.LIVE_TRUSTED_CALLERS.length === 0 ? {} : { trustedCallers: config.LIVE_TRUSTED_CALLERS }),
       },
       from: config.TWILIO_PHONE_NUMBER ?? '+15550001111',
       answerUrl: outboundUrl(OUTBOUND_PATH),
@@ -179,6 +186,7 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
             statusCallbackUrl: `${config.PUBLIC_BASE_URL}${OUTBOUND_STATUS_PATH}`,
             ringTimeoutSeconds: config.OUTBOUND_RING_SECONDS,
             timeLimitSeconds: config.MAX_CALL_SECONDS,
+            dailyLimit: config.CALL_ME_DAILY_LIMIT,
           },
         })
       : undefined;
@@ -218,8 +226,9 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
       },
       settings: {
         publicBaseUrl: config.PUBLIC_BASE_URL,
-        authToken: config.TWILIO_AUTH_TOKEN ?? '',
+        authToken: authToken ?? '',
         signature: config.TWILIO_SIGNATURE,
+        trustProxy: config.TRUST_PROXY,
         relay: {
           maxCallSeconds: config.MAX_CALL_SECONDS,
           setupTimeoutMs: 10_000,
@@ -241,6 +250,7 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
  */
 function phoneLine(
   config: Config,
+  endpoint: { readonly serverUrl: string; readonly publicBaseUrl: string; readonly authToken?: string },
   logger: Logger,
   overrides: ContainerOverrides,
   webPhone: WebPhone | undefined,
@@ -258,9 +268,7 @@ function phoneLine(
     };
   }
   const network = new SimulatedPhoneNetwork({
-    serverUrl: config.SIMULATED_NETWORK_URL ?? `http://127.0.0.1:${config.PORT}`,
-    publicBaseUrl: config.PUBLIC_BASE_URL,
-    ...(config.TWILIO_AUTH_TOKEN === undefined ? {} : { authToken: config.TWILIO_AUTH_TOKEN }),
+    ...endpoint,
     openCallee,
     ...(webPhone === undefined ? {} : { takeOver: (request, call) => webPhone.adopt(request, call) }),
     logger,

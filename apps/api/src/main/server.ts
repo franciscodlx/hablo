@@ -23,14 +23,29 @@ function main(): void {
     );
   });
 
+  /**
+   * Deploys and restarts drain first (ADR 0016): new callers hear "busy" and /healthz turns 503, the
+   * calls in progress get up to DRAIN_SECONDS to end, then the relay sockets close and the store flushes.
+   */
+  let stopping = false;
   const shutdown = (signal: string): void => {
-    container.logger.info({ signal }, 'shutting down');
-    for (const client of wss.clients) client.close(1001, 'server shutting down');
-    server.close(() => {
-      container.close();
-      process.exit(0);
+    if (stopping) return;
+    stopping = true;
+    container.http.desk.startDraining();
+    container.logger.info(
+      { signal, activeCalls: container.http.desk.activeCalls, drainSeconds: config.DRAIN_SECONDS },
+      'draining',
+    );
+    void waitForCalls(() => container.http.desk.activeCalls, config.DRAIN_SECONDS * 1000).then((left) => {
+      container.logger.info({ activeCalls: left }, 'shutting down');
+      for (const client of wss.clients) client.close(1001, 'server shutting down');
+      server.close(() => {
+        container.close();
+        process.exit(0);
+      });
+      server.closeAllConnections();
+      setTimeout(() => process.exit(0), 5000).unref();
     });
-    setTimeout(() => process.exit(0), 5000).unref();
   };
   process.on('SIGTERM', () => {
     shutdown('SIGTERM');
@@ -39,6 +54,23 @@ function main(): void {
     shutdown('SIGINT');
   });
 }
+
+/** Resolves with the calls still active once none are left (checked twice, a second apart) or time is up. */
+async function waitForCalls(active: () => number, timeoutMs: number): Promise<number> {
+  const deadline = Date.now() + timeoutMs;
+  let quiet = 0;
+  while (Date.now() < deadline) {
+    quiet = active() === 0 ? quiet + 1 : 0;
+    // A mission is dialed right after its intake ends: one quiet check is not enough.
+    if (quiet >= 2) return 0;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  return active();
+}
+
+process.on('unhandledRejection', (reason) => {
+  console.error('unhandled rejection', reason);
+});
 
 try {
   main();

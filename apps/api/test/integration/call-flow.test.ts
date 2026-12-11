@@ -211,3 +211,21 @@ describe('capacity', () => {
     expect(health.body).toEqual({ status: 'ok', activeCalls: 0 });
   });
 });
+
+describe('draining before a deploy (ADR 0016)', () => {
+  it('keeps the call in progress, turns new callers away and reports 503 until it ends', async () => {
+    const local = await start();
+    const { call } = await SimulatedCall.dial({
+      serverUrl: local.url,
+      authToken: local.authToken,
+      from: '+14155550000',
+    });
+    local.container.http.desk.startDraining();
+    const draining = await request(local.url).get('/healthz').expect(503);
+    expect(draining.body).toEqual({ status: 'draining', activeCalls: 1 });
+    await expect(
+      SimulatedCall.dial({ serverUrl: local.url, authToken: local.authToken, from: '+525500000000' }),
+    ).rejects.toThrow(/Hablo está atendiendo otras llamadas/u);
+    await call.hangUp();
+  });
+});

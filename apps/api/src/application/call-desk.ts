@@ -110,11 +110,24 @@ interface ActiveCall {
 
 export class CallDesk {
   private readonly active = new Map<string, ActiveCall>();
+  private draining = false;
 
   constructor(private readonly deps: CallDeskDependencies) {}
 
   get activeCalls(): number {
     return this.active.size;
+  }
+
+  get isDraining(): boolean {
+    return this.draining;
+  }
+
+  /**
+   * Before a deploy or restart (ADR 0016): new callers hear "busy", while calls in progress, and the
+   * outbound legs of their missions, carry on until they end.
+   */
+  startDraining(): void {
+    this.draining = true;
   }
 
   /** Someone calls Hablo (phone or browser), or answers the call Hablo placed for them ("call me"). */
@@ -124,6 +137,10 @@ export class CallDesk {
     const chosen = call.language === undefined ? null : matchLanguage(call.language);
     const language = chosen ?? guessLanguageFromNumber(callerPhone);
     const phrases = phrasesFor(language);
+    if (this.draining) {
+      this.deps.logger.warn({ callSid: call.callSid }, 'call rejected: draining');
+      return { kind: 'busy', language, message: phrases.busy };
+    }
     if (this.atCapacity(call.callSid)) return { kind: 'busy', language, message: phrases.busy };
     return this.connect(call.callSid, { kind: 'intake', callerPhone, language }, language, phrases.greeting);
   }

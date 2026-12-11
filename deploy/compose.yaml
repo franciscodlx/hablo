@@ -1,0 +1,48 @@
+# Production on the homelab (nitro-lab), started by deploy/deploy.sh (ADR 0016).
+# Secrets live in ~/hablo/.env on the server (TWILIO_*, MUSE_API_KEY, LIVE_SECRET, …): never in git.
+#
+# Public access: the homelab's Cloudflare Tunnel (cloudflared, host network) publishes
+# hablo.franciscodlx.dev → http://localhost:7310, WebSockets included (the ConversationRelay socket).
+# Nothing listens on the home network.
+name: hablo
+
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: hablo:latest
+    restart: unless-stopped
+    env_file: ../../.env
+    environment:
+      # Fixed for this deployment: they win over the .env.
+      NODE_ENV: production
+      PORT: '7310'
+      DATABASE_PATH: /data/hablo.db
+      WEB_DIST: /app/apps/web/dist
+      PUBLIC_BASE_URL: https://hablo.franciscodlx.dev
+      TWILIO_SIGNATURE: enforce
+      # cloudflared → Docker's port proxy (a private address) → the app: trust both, so rate limits see
+      # the caller's address that Cloudflare appended to X-Forwarded-For, not the proxy's.
+      TRUST_PROXY: loopback, uniquelocal
+      DRAIN_SECONDS: '50'
+    ports:
+      - '127.0.0.1:7310:7310'
+    volumes:
+      - data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    pids_limit: 200
+    mem_limit: 512m
+    # Calls in progress get DRAIN_SECONDS to end before the container stops.
+    stop_grace_period: 60s
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: '3' }
+
+volumes:
+  data:

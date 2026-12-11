@@ -118,41 +118,83 @@ describe('decideDial', () => {
   const target = (targetPhone: string): Mission => ({ ...confirmed, targetPhone });
 
   it('dials the real target in live mode within the rules', () => {
-    expect(decideDial(confirmed, rules, 0)).toEqual({ ok: true, to: '+14155550134' });
+    expect(decideDial(confirmed, rules, { caller: 0, all: 0 })).toEqual({ ok: true, to: '+14155550134' });
   });
 
   it('blocks self-calls, loops, other countries and callers over the daily limit', () => {
-    expect(decideDial(target('+525512345678'), rules, 0)).toEqual({
+    expect(decideDial(target('+525512345678'), rules, { caller: 0, all: 0 })).toEqual({
       ok: false,
       reason: 'the target is the caller',
     });
-    expect(decideDial(target('+15550001111'), rules, 0)).toEqual({
+    expect(decideDial(target('+15550001111'), rules, { caller: 0, all: 0 })).toEqual({
       ok: false,
       reason: 'the target is Hablo itself',
     });
-    expect(decideDial(target('+447700900123'), rules, 0)).toEqual({
+    expect(decideDial(target('+447700900123'), rules, { caller: 0, all: 0 })).toEqual({
       ok: false,
       reason: 'country not allowed',
     });
-    expect(decideDial(confirmed, rules, 2)).toEqual({ ok: false, reason: 'daily call limit reached' });
-    expect(decideDial(draft, rules, 0)).toEqual({ ok: false, reason: 'mission is draft' });
+    expect(decideDial(confirmed, rules, { caller: 2, all: 0 })).toEqual({
+      ok: false,
+      reason: 'daily call limit reached',
+    });
+    expect(decideDial(draft, rules, { caller: 0, all: 0 })).toEqual({
+      ok: false,
+      reason: 'mission is draft',
+    });
   });
 
   it('routes every call to the receptionist in demo mode, and dials nothing when off', () => {
-    expect(decideDial(target('+447700900123'), { ...rules, mode: 'demo' }, 99)).toEqual({
+    expect(decideDial(target('+447700900123'), { ...rules, mode: 'demo' }, { caller: 99, all: 0 })).toEqual({
       ok: true,
       to: '+15550002222',
     });
-    expect(decideDial(confirmed, { ...rules, mode: 'demo', demoNumber: null }, 0)).toMatchObject({
+    expect(
+      decideDial(confirmed, { ...rules, mode: 'demo', demoNumber: null }, { caller: 0, all: 0 }),
+    ).toMatchObject({
       ok: false,
     });
-    expect(decideDial(confirmed, { ...rules, mode: 'off' }, 0)).toEqual({
+    expect(decideDial(confirmed, { ...rules, mode: 'off' }, { caller: 0, all: 0 })).toEqual({
       ok: false,
       reason: 'outbound calls are disabled',
     });
-    expect(decideDial(confirmed, { ...rules, mode: 'simulated' }, 99)).toEqual({
+    expect(decideDial(confirmed, { ...rules, mode: 'simulated' }, { caller: 99, all: 0 })).toEqual({
       ok: true,
       to: '+14155550134',
+    });
+  });
+
+  it('never dials high-risk ranges that share an allowed country code (ADR 0017)', () => {
+    for (const phone of ['+18765550134', '+18095550134', '+19005550134', '+529001234567'])
+      expect(decideDial(target(phone), rules, { caller: 0, all: 0 })).toEqual({
+        ok: false,
+        reason: 'high-risk destination',
+      });
+    expect(decideDial(target('+17875550134'), rules, { caller: 0, all: 0 })).toMatchObject({ ok: true });
+  });
+
+  it('keeps live calls for trusted callers and sends everyone else to the receptionist', () => {
+    const trusted = { ...rules, trustedCallers: ['+525512345678'] };
+    expect(decideDial(confirmed, trusted, { caller: 0, all: 0 })).toEqual({ ok: true, to: '+14155550134' });
+    const stranger: Mission = { ...confirmed, requesterPhone: 'client:hablo-web-0123456789ab' };
+    expect(decideDial(stranger, trusted, { caller: 0, all: 0 })).toEqual({ ok: true, to: '+15550002222' });
+    expect(decideDial(stranger, { ...trusted, demoNumber: null }, { caller: 0, all: 0 })).toEqual({
+      ok: false,
+      reason: 'caller not allowed to place live calls',
+    });
+  });
+
+  it('stops real dials once the global daily cap is spent, but not simulated ones', () => {
+    const capped = { ...rules, globalDailyLimit: 10 };
+    expect(decideDial(confirmed, capped, { caller: 0, all: 10 })).toEqual({
+      ok: false,
+      reason: 'global daily limit reached',
+    });
+    expect(decideDial(confirmed, { ...capped, mode: 'demo' }, { caller: 0, all: 10 })).toMatchObject({
+      ok: false,
+    });
+    expect(decideDial(confirmed, { ...capped, mode: 'simulated' }, { caller: 0, all: 10 })).toMatchObject({
+      ok: true,
     });
   });
 

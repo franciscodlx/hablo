@@ -136,12 +136,12 @@ export class MemoryMissions implements MissionRepository {
   recent(limit: number): Promise<readonly Mission[]> {
     return Promise.resolve([...this.items.values()].reverse().slice(0, limit));
   }
-  dialsSince(requesterPhone: string, since: Date): Promise<number> {
+  dialsSince(requesterPhone: string | null, since: Date): Promise<number> {
     return Promise.resolve(
       [...this.items.values()]
         .filter(
           (m) =>
-            m.requesterPhone === requesterPhone &&
+            (requesterPhone === null || m.requesterPhone === requesterPhone) &&
             m.lastDialedAt !== null &&
             m.lastDialedAt >= since.toISOString(),
         )

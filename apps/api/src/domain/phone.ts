@@ -23,3 +23,43 @@ export function maskPhone(phone: string): string {
   if (phone.length <= 6) return phone;
   return `${phone.slice(0, 3)}${'•'.repeat(phone.length - 7)}${phone.slice(-4)}`;
 }
+
+/**
+ * NANP area codes outside the US and Canada, plus premium-rate codes. They share `+1` with the US, cost
+ * many times more and are the classic targets of toll fraud (IRSF, "one ring" callbacks), so allowing
+ * `+1` must not allow them (ADR 0017).
+ */
+const HIGH_RISK_NANP = new Set([
+  '242',
+  '246',
+  '264',
+  '268',
+  '284',
+  '345',
+  '441',
+  '473',
+  '649',
+  '658',
+  '664',
+  '721',
+  '758',
+  '767',
+  '784',
+  '809',
+  '829',
+  '849',
+  '868',
+  '869',
+  '876',
+  '900',
+  '976',
+]);
+
+/** Premium-rate ranges in the other countries Hablo serves by default. */
+const HIGH_RISK_PREFIXES = ['+52900', '+3490', '+44909', '+4490'];
+
+/** True for destinations Hablo must never dial or text, whatever the allowed countries say. */
+export function isHighRiskDestination(phone: string): boolean {
+  if (phone.startsWith('+1') && HIGH_RISK_NANP.has(phone.slice(2, 5))) return true;
+  return HIGH_RISK_PREFIXES.some((prefix) => phone.startsWith(prefix));
+}

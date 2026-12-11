@@ -10,6 +10,10 @@ const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(7310),
   PUBLIC_BASE_URL: z.url().default('http://localhost:7310'),
+  /** Express `trust proxy`: who may set X-Forwarded-For. Behind Docker + Cloudflare Tunnel: `loopback, uniquelocal`. */
+  TRUST_PROXY: z.string().min(1).default('loopback'),
+  /** Seconds a deploy waits for calls in progress to end before stopping (ADR 0016). */
+  DRAIN_SECONDS: z.coerce.number().int().min(0).max(600).default(30),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   DATABASE_PATH: z.string().min(1).default('.data/hablo.db'),
 
@@ -33,6 +37,19 @@ const schema = z.object({
         .filter((prefix) => prefix !== ''),
     ),
   OUTBOUND_DAILY_LIMIT: z.coerce.number().int().min(0).max(100).default(5),
+  /** Real dials (demo and live) per UTC day across all callers (ADR 0017). */
+  OUTBOUND_GLOBAL_DAILY_LIMIT: z.coerce.number().int().min(0).max(1000).default(50),
+  /** live: the only callers whose missions dial real targets (E.164, comma-separated). Empty: anyone. */
+  LIVE_TRUSTED_CALLERS: z
+    .string()
+    .default('')
+    .transform((value) =>
+      value
+        .split(',')
+        .map((phone) => phone.trim())
+        .filter((phone) => phone !== ''),
+    )
+    .pipe(z.array(z.string().regex(/^\+[1-9]\d{7,14}$/u, 'must be E.164 numbers'))),
   OUTBOUND_RING_SECONDS: z.coerce.number().int().min(5).max(60).default(25),
   OUTBOUND_MACHINE_DETECTION: z
     .enum(['true', 'false'])
@@ -58,6 +75,8 @@ const schema = z.object({
   TWILIO_TWIML_APP_SID: optional,
   /** "Call me": the access code judges type on the page. Empty: disabled. */
   CALL_ME_CODE: optional,
+  /** "Call me" calls per 24 hours across everyone (ADR 0017). */
+  CALL_ME_DAILY_LIMIT: z.coerce.number().int().min(1).max(500).default(30),
 
   MAX_CONCURRENT_CALLS: z.coerce.number().int().min(1).max(100).default(5),
   MAX_CALL_SECONDS: z.coerce.number().int().min(30).max(3600).default(600),
@@ -95,7 +114,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const problems: string[] = [];
   if (llm === 'muse' && config.MUSE_API_KEY === undefined)
     problems.push('LLM_PROVIDER=muse needs MUSE_API_KEY');
-  if (config.TWILIO_SIGNATURE === 'enforce' && config.TWILIO_AUTH_TOKEN === undefined)
+  // The simulated network signs with a random per-boot token when there is no Twilio account.
+  if (
+    config.TWILIO_SIGNATURE === 'enforce' &&
+    config.TWILIO_AUTH_TOKEN === undefined &&
+    config.OUTBOUND_MODE !== 'simulated'
+  )
     problems.push(
       'TWILIO_SIGNATURE=enforce needs TWILIO_AUTH_TOKEN (or set TWILIO_SIGNATURE=off for local development)',
     );
@@ -105,13 +129,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
   if (config.OUTBOUND_MODE === 'demo' && config.DEMO_RECEPTIONIST_NUMBER === undefined)
     problems.push('OUTBOUND_MODE=demo needs DEMO_RECEPTIONIST_NUMBER (a second Twilio number)');
+  // Production profiles (ADR 0016): `simulated` is the public showcase (web text calls, no telephony
+  // costs); `demo` and `live` place real calls, so real people must hear Muse, never the rule brain.
   if (config.NODE_ENV === 'production') {
-    if (config.OUTBOUND_MODE === 'simulated')
-      problems.push('production cannot use OUTBOUND_MODE=simulated (use demo, live or off)');
     if (config.TWILIO_SIGNATURE !== 'enforce') problems.push('production requires TWILIO_SIGNATURE=enforce');
-    if (llm !== 'muse') problems.push('production requires Muse (MUSE_API_KEY)');
+    if ((config.OUTBOUND_MODE === 'demo' || config.OUTBOUND_MODE === 'live') && llm !== 'muse')
+      problems.push(`production with OUTBOUND_MODE=${config.OUTBOUND_MODE} requires Muse (MUSE_API_KEY)`);
     if (!config.PUBLIC_BASE_URL.startsWith('https://'))
       problems.push('production requires an https PUBLIC_BASE_URL');
+    if (config.LIVE_SECRET === undefined || config.LIVE_SECRET.length < 32)
+      problems.push('production requires LIVE_SECRET (32+ characters) so live links survive restarts');
+    if (config.OUTBOUND_MODE === 'live' && config.LIVE_TRUSTED_CALLERS.length === 0)
+      problems.push('production with OUTBOUND_MODE=live requires LIVE_TRUSTED_CALLERS (ADR 0017)');
   }
   if (config.PRESENTER_KEY !== undefined && config.PRESENTER_KEY.length < 16)
     problems.push('PRESENTER_KEY must have at least 16 characters');

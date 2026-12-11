@@ -101,6 +101,21 @@ a mission (`mission`, `consult`, `callback`, all on `/twilio/outbound?mission=�
 - `apps/web` (React 19 + Vite) folds the SSE events with a pure reducer (`lib/live.ts`) and renders the
   two lines and the mission card.
 
+## Production (ADR 0016, 0017)
+
+```text
+caller ─▶ Twilio ─▶ Cloudflare edge ─▶ cloudflared (nitro-lab) ─▶ 127.0.0.1:7310 ─▶ hablo container
+                                                                   (read-only, no caps, user node)
+```
+
+- `main/config.ts` decides the profile at boot and refuses unsafe production settings: signatures
+  always enforced (a per-boot token signs the simulated network when there is no Twilio account), an
+  https origin, a stable `LIVE_SECRET`, Muse for real callers, trusted callers for `live`.
+- `decideDial` / `decideFollowUp` / `CallMe` never reach high-risk destinations; `live` targets only for
+  trusted callers (others reach the demo clinic); global daily caps count dials in the mission store.
+- `SIGTERM` → `CallDesk.startDraining()`: new callers hear "busy", `/healthz` is 503, calls in progress
+  get `DRAIN_SECONDS`, then sockets close and SQLite flushes.
+
 ## Latency
 
 `CallSession` reports, per turn, `firstTokenMs` (end of the caller's speech → first token sent to TTS)

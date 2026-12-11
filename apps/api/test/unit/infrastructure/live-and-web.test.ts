@@ -175,6 +175,7 @@ describe('CallMe (ADR 0015)', () => {
     statusCallbackUrl: 'https://h/twilio/outbound/status',
     ringTimeoutSeconds: 25,
     timeLimitSeconds: 600,
+    dailyLimit: 30,
   };
   const make = (overrides: Partial<CallMeSettings> = {}) => {
     const caller = new FakeCaller();
@@ -203,6 +204,7 @@ describe('CallMe (ADR 0015)', () => {
     expect(await ask(callMe, '5512345678')).toEqual({ ok: false, reason: 'bad-number' });
     expect(await ask(callMe, '+447700900123')).toEqual({ ok: false, reason: 'not-allowed' });
     expect(await ask(callMe, '+15550001111')).toEqual({ ok: false, reason: 'not-allowed' });
+    expect(await ask(callMe, '+1 876 555 0134')).toEqual({ ok: false, reason: 'not-allowed' });
     await ask(callMe, '+525500000001', 'judge-2027', '9.9.9.9');
     await ask(callMe, '+525500000001', 'judge-2027', '8.8.8.8');
     expect(await ask(callMe, '+525500000001', 'judge-2027', '7.7.7.7')).toEqual({
@@ -213,6 +215,16 @@ describe('CallMe (ADR 0015)', () => {
     await ask(callMe, '+525500000003', 'judge-2027', '6.6.6.6');
     await ask(callMe, '+525500000004', 'judge-2027', '6.6.6.6');
     expect(await ask(callMe, '+525500000005', 'judge-2027', '6.6.6.6')).toEqual({
+      ok: false,
+      reason: 'too-many',
+    });
+  });
+
+  it('caps the calls of a whole day, whoever asks (ADR 0017)', async () => {
+    const { callMe } = make({ dailyLimit: 2 });
+    expect(await ask(callMe, '+525500000011', 'judge-2027', '1.0.0.1')).toMatchObject({ ok: true });
+    expect(await ask(callMe, '+525500000012', 'judge-2027', '1.0.0.2')).toMatchObject({ ok: true });
+    expect(await ask(callMe, '+525500000013', 'judge-2027', '1.0.0.3')).toEqual({
       ok: false,
       reason: 'too-many',
     });
@@ -317,6 +329,7 @@ describe('web API with voice and call-me configured', () => {
           statusCallbackUrl: 'https://h/status',
           ringTimeoutSeconds: 25,
           timeLimitSeconds: 600,
+          dailyLimit: 30,
         },
       }),
       phoneNumber: '+15550001111',

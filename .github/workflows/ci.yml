@@ -1,0 +1,52 @@
+# Stub — hablo (Twilio Voice AI Hackathon, Track 1). The logic lives in franciscodlx/ci-projects.
+# Quality (types, lint with layer boundaries, prettier, API and web tests with coverage, shellcheck),
+# E2E with Playwright + axe on the simulated phone network with the rule brain (no Twilio, no Muse,
+# no secrets), the Docker image tested exactly as deployed (refuses unsafe production settings,
+# hardened, a whole text-call mission inside it, drain on stop) and a secret scan.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    uses: franciscodlx/ci-projects/.github/workflows/node-ci.yml@v1
+    with:
+      # Hub convention: a new CI starts non-blocking; drop this after a week in green.
+      allow-failure: true
+      node-version-file: .nvmrc
+      commands: |
+        pnpm check
+        pnpm test:coverage
+        shellcheck deploy/*.sh
+      coverage-file: apps/api/coverage
+      coverage-artifact: hablo-coverage
+
+  e2e:
+    uses: franciscodlx/ci-projects/.github/workflows/node-ci.yml@v1
+    with:
+      allow-failure: true
+      node-version-file: .nvmrc
+      commands: |
+        pnpm exec playwright install --with-deps chromium
+        CI=true pnpm e2e
+
+  image:
+    uses: franciscodlx/ci-projects/.github/workflows/node-ci.yml@v1
+    with:
+      allow-failure: true
+      node-version-file: .nvmrc
+      commands: |
+        pnpm container:smoke
+
+  secrets:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: franciscodlx/ci-projects/.github/workflows/secret-scan.yml@v1

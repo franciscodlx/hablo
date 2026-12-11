@@ -133,6 +133,20 @@ describe('CallDesk · intake', () => {
     expect(desk.answer({ callSid: 'CA2', from: '+1' }).kind).toBe('connect');
   });
 
+  it('turns new callers away while draining, but keeps the calls in progress (ADR 0016)', async () => {
+    const { desk } = setup();
+    desk.answer({ callSid: 'CA1', from: '+1' });
+    await desk.open({ callSid: 'CA1', from: '+1', ticket: 'ticket-CA1' }, new RecordingChannel());
+    desk.startDraining();
+    expect(desk.isDraining).toBe(true);
+    expect(desk.answer({ callSid: 'CA2', from: '+525512345678' })).toEqual({
+      kind: 'busy',
+      language: 'es-MX',
+      message: phrasesFor('es-MX').busy,
+    });
+    expect(desk.activeCalls).toBe(1);
+  });
+
   it('dials the confirmed mission when its intake call ends, and only then', async () => {
     const { desk, missions, caller } = setup();
     desk.answer({ callSid: 'CAintake', from: '+525512345678' });

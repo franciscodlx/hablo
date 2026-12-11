@@ -103,6 +103,11 @@ describe('decideFollowUp', () => {
       ok: false,
       reason: 'the caller is Hablo itself',
     });
+    // A spoofed caller ID must not turn the callback into toll fraud (ADR 0017).
+    expect(decideFollowUp({ ...calling, requesterPhone: '+18765550134' }, rules)).toEqual({
+      ok: false,
+      reason: 'high-risk destination',
+    });
   });
 });
 

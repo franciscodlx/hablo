@@ -1,3 +1,5 @@
+import { getEventListeners } from 'node:events';
+
 import { describe, expect, it } from 'vitest';
 
 import { type LlmEvent, type LlmRequest } from '../../../src/application/ports.js';
@@ -221,6 +223,16 @@ describe('RuleLanguageModel', () => {
       controller.abort();
     }
     expect(events).toHaveLength(1);
+  });
+
+  it('leaves no abort listeners behind, one reply after another on the same turn signal', async () => {
+    const slow = new RuleLanguageModel(1);
+    const controller = new AbortController();
+    const events = await collect(
+      slow.respond({ system: '', messages: [{ role: 'user', text: 'hi' }], tools: [] }, controller.signal),
+    );
+    expect(events.length).toBeGreaterThan(3);
+    expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
   });
 });
 

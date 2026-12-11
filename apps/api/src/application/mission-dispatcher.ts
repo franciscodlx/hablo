@@ -68,8 +68,11 @@ export class MissionDispatcher {
   async dispatch(mission: Mission): Promise<Mission> {
     const { missions, clock, logger, settings } = this.deps;
     const now = clock.now();
-    const dialsToday = await missions.dialsSince(mission.requesterPhone, startOfDay(now));
-    const decision = decideDial(mission, settings.rules, dialsToday);
+    const today = startOfDay(now);
+    const decision = decideDial(mission, settings.rules, {
+      caller: await missions.dialsSince(mission.requesterPhone, today),
+      all: await missions.dialsSince(null, today),
+    });
     if (!decision.ok) {
       logger.warn({ missionId: mission.id, reason: decision.reason }, 'mission not dialed');
       const failed = failMission(mission, `blocked: ${decision.reason}`, now);

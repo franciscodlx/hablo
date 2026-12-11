@@ -25,6 +25,8 @@ export interface HttpSettings {
   readonly authToken: string;
   /** `off` only for local development: every Twilio request must be signed in production (ADR 0006). */
   readonly signature: 'enforce' | 'off';
+  /** Express `trust proxy` (client IPs for rate limits behind Docker and Cloudflare Tunnel). */
+  readonly trustProxy?: string;
   readonly relay: RelayConnectionSettings & Pick<RelayTwimlSettings, 'ttsProvider' | 'voice'>;
 }
 
@@ -56,7 +58,7 @@ export function createHttpApp(deps: HttpDependencies): Express {
   const { desk, logger, settings } = deps;
   const app = express();
   app.disable('x-powered-by');
-  app.set('trust proxy', 'loopback');
+  app.set('trust proxy', settings.trustProxy ?? 'loopback');
   app.use(
     helmet({
       contentSecurityPolicy: {
@@ -95,8 +97,11 @@ export function createHttpApp(deps: HttpDependencies): Express {
     next();
   };
 
+  // 503 while draining, so a proxy or orchestrator stops sending new work (ADR 0016).
   app.get('/healthz', (_req, res) => {
-    res.json({ status: 'ok', activeCalls: desk.activeCalls });
+    res
+      .status(desk.isDraining ? 503 : 200)
+      .json({ status: desk.isDraining ? 'draining' : 'ok', activeCalls: desk.activeCalls });
   });
 
   app.get('/api/stats', (_req, res) => {
@@ -226,7 +231,11 @@ export function attachRelay(server: Server, deps: HttpDependencies): WebSocketSe
       const header = req.headers['x-twilio-signature'];
       const signature = Array.isArray(header) ? header[0] : header;
       if (!isValidTwilioSignature({ authToken: settings.authToken, signature, urls: candidates })) {
-        logger.warn({}, 'rejected unsigned relay handshake');
+        // Host and path as received, to pin the URL Twilio signs behind proxies (ADR 0016).
+        logger.warn(
+          { host: req.headers.host, path: req.url, signed: signature !== undefined, expected: wssUrl },
+          'rejected relay handshake',
+        );
         reject(socket, 403, 'Forbidden');
         return;
       }

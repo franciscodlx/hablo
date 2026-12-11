@@ -1,7 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 
 import { type LanguageCode } from '../domain/language.js';
-import { normalizePhone, maskPhone } from '../domain/phone.js';
+import { isHighRiskDestination, maskPhone, normalizePhone } from '../domain/phone.js';
 import { SlidingWindowLimiter } from '../domain/rate-limit.js';
 import { type Clock, type Logger, type OutboundCaller } from './ports.js';
 import { type CallMeRequest, type CallMeResult } from './web-ports.js';
@@ -16,6 +16,8 @@ export interface CallMeSettings {
   readonly statusCallbackUrl: string;
   readonly ringTimeoutSeconds: number;
   readonly timeLimitSeconds: number;
+  /** Calls across everyone per 24 hours. */
+  readonly dailyLimit: number;
 }
 
 const HOUR = 60 * 60 * 1000;
@@ -28,6 +30,8 @@ const HOUR = 60 * 60 * 1000;
 export class CallMe {
   private readonly perIp = new SlidingWindowLimiter(3, HOUR);
   private readonly perNumber = new SlidingWindowLimiter(2, 24 * HOUR);
+  /** Whatever the IPs and numbers, a day of "call me" stays bounded (ADR 0017). */
+  private readonly perDay: SlidingWindowLimiter;
 
   constructor(
     private readonly deps: {
@@ -36,7 +40,9 @@ export class CallMe {
       readonly logger: Logger;
       readonly settings: CallMeSettings;
     },
-  ) {}
+  ) {
+    this.perDay = new SlidingWindowLimiter(deps.settings.dailyLimit, 24 * HOUR);
+  }
 
   get enabled(): boolean {
     return this.deps.settings.accessCode !== '';
@@ -50,11 +56,16 @@ export class CallMe {
     if (phone === null) return { ok: false, reason: 'bad-number' };
     if (
       settings.habloNumbers.includes(phone) ||
+      isHighRiskDestination(phone) ||
       !settings.allowedPrefixes.some((prefix) => phone.startsWith(prefix))
     )
       return { ok: false, reason: 'not-allowed' };
     const now = clock.now().getTime();
-    if (!this.perIp.allow(input.ip, now) || !this.perNumber.allow(phone, now))
+    if (
+      !this.perIp.allow(input.ip, now) ||
+      !this.perNumber.allow(phone, now) ||
+      !this.perDay.allow('all', now)
+    )
       return { ok: false, reason: 'too-many' };
     try {
       const { callSid } = await this.deps.caller.placeCall({

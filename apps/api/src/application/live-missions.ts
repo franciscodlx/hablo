@@ -35,7 +35,7 @@ export class LiveMissionRepository implements MissionRepository {
     return this.inner.recent(limit);
   }
 
-  dialsSince(requesterPhone: string, since: Date): Promise<number> {
+  dialsSince(requesterPhone: string | null, since: Date): Promise<number> {
     return this.inner.dialsSince(requesterPhone, since);
   }
 }

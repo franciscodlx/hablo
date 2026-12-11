@@ -1,4 +1,5 @@
 import { type Mission } from './mission.js';
+import { isHighRiskDestination } from './phone.js';
 
 /**
  * Who Hablo may dial (ADR 0009). Every outbound call costs money and reaches a real person, so the rules
@@ -8,6 +9,10 @@ import { type Mission } from './mission.js';
  * - `demo`: every mission is dialed to the built-in demo receptionist, whatever the target.
  * - `live`: the real target, only in allowed country codes, never the caller or Hablo itself, and at
  *   most `dailyLimit` dials per caller per day.
+ *
+ * Production adds toll-fraud guards (ADR 0017): high-risk destinations are never dialed, `live` can be
+ * reserved to trusted callers (everyone else reaches the demo receptionist), and a global daily cap
+ * bounds what a day of abuse can cost.
  */
 export type OutboundMode = 'off' | 'simulated' | 'demo' | 'live';
 
@@ -17,13 +22,26 @@ export interface OutboundRules {
   readonly demoNumber: string | null;
   readonly allowedPrefixes: readonly string[];
   readonly dailyLimit: number;
+  /** `live` only for these callers; the rest get the demo receptionist (or nothing). Absent: anyone. */
+  readonly trustedCallers?: readonly string[];
+  /** Real dials (`demo` and `live`) per UTC day across all callers. Absent: no global cap. */
+  readonly globalDailyLimit?: number;
+}
+
+/** Dials already made today: by this mission's caller, and by everyone. */
+export interface DialUsage {
+  readonly caller: number;
+  readonly all: number;
 }
 
 export type DialDecision =
   { readonly ok: true; readonly to: string } | { readonly ok: false; readonly reason: string };
 
-export function decideDial(mission: Mission, rules: OutboundRules, dialsToday: number): DialDecision {
+export function decideDial(mission: Mission, rules: OutboundRules, usage: DialUsage): DialDecision {
   if (mission.status !== 'confirmed') return { ok: false, reason: `mission is ${mission.status}` };
+  const overGlobalCap = rules.globalDailyLimit !== undefined && usage.all >= rules.globalDailyLimit;
+  if ((rules.mode === 'demo' || rules.mode === 'live') && overGlobalCap)
+    return { ok: false, reason: 'global daily limit reached' };
   switch (rules.mode) {
     case 'off':
       return { ok: false, reason: 'outbound calls are disabled' };
@@ -34,12 +52,17 @@ export function decideDial(mission: Mission, rules: OutboundRules, dialsToday: n
         ? { ok: false, reason: 'no demo receptionist number configured' }
         : { ok: true, to: rules.demoNumber };
     case 'live': {
+      if (rules.trustedCallers !== undefined && !rules.trustedCallers.includes(mission.requesterPhone))
+        return rules.demoNumber === null
+          ? { ok: false, reason: 'caller not allowed to place live calls' }
+          : { ok: true, to: rules.demoNumber };
       const to = mission.targetPhone;
       if (to === mission.requesterPhone) return { ok: false, reason: 'the target is the caller' };
       if (rules.habloNumbers.includes(to)) return { ok: false, reason: 'the target is Hablo itself' };
       if (!rules.allowedPrefixes.some((prefix) => to.startsWith(prefix)))
         return { ok: false, reason: 'country not allowed' };
-      if (dialsToday >= rules.dailyLimit) return { ok: false, reason: 'daily call limit reached' };
+      if (isHighRiskDestination(to)) return { ok: false, reason: 'high-risk destination' };
+      if (usage.caller >= rules.dailyLimit) return { ok: false, reason: 'daily call limit reached' };
       return { ok: true, to };
     }
   }
@@ -63,5 +86,7 @@ export function decideFollowUp(mission: Mission, rules: OutboundRules): DialDeci
     return { ok: false, reason: 'no callback number' };
   if (rules.habloNumbers.includes(mission.requesterPhone))
     return { ok: false, reason: 'the caller is Hablo itself' };
+  // A caller ID can be spoofed: never "call back" a premium or high-risk number (ADR 0017).
+  if (isHighRiskDestination(phone)) return { ok: false, reason: 'high-risk destination' };
   return { ok: true, to: mission.requesterPhone };
 }

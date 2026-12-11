@@ -47,8 +47,8 @@ export interface MissionRepository {
   findById(id: string): Promise<Mission | null>;
   findByCallSid(callSid: string): Promise<Mission | null>;
   recent(limit: number): Promise<readonly Mission[]>;
-  /** Outbound dials made for missions of this caller since `since` (daily limit, ADR 0009). */
-  dialsSince(requesterPhone: string, since: Date): Promise<number>;
+  /** Outbound dials made for missions of this caller (`null`: of everyone) since `since` (ADR 0009, 0017). */
+  dialsSince(requesterPhone: string | null, since: Date): Promise<number>;
 }
 
 /** What a relay session is for: the intake call, an outbound mission call, or the demo receptionist. */

@@ -347,12 +347,15 @@ function speak(text: string): LlmEvent[] {
   return text.split(/(?<= )/u).map((delta) => ({ type: 'text', delta }));
 }
 
+/** Waits between tokens; stops early on abort. Removes its listener either way (one per token). */
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener('abort', () => {
+    const done = (): void => {
       clearTimeout(timer);
+      signal.removeEventListener('abort', done);
       resolve();
-    });
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener('abort', done, { once: true });
   });
 }

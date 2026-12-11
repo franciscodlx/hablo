@@ -17,6 +17,11 @@ confirmed _mission_, then makes the outbound call in the target's language and r
   consult with the caller while the target holds (ADR 0011), and the result callback + SMS (ADR 0012).
 - Web app in `apps/web` (React 19 + Vite, port 7311 in dev; the API serves `apps/web/dist`). E2E: `pnpm e2e`
   (Playwright + axe, port 7319, simulated network + rule brain). Live view over SSE (ADR 0014, 0015).
-- Port 7310 (API). Secrets only in `.env` (gitignored): never print their values.
+- Production (ADR 0016): one hardened image (`Dockerfile`, `deploy/`), `pnpm container:smoke` before any
+  deploy, `pnpm deploy:homelab` only when the owner asks (nitro-lab, `hablo.franciscodlx.dev` via Cloudflare
+  Tunnel). Boot refuses unsafe production settings in `main/config.ts`: do not relax them. Deploys drain.
+- Toll fraud (ADR 0017): every dial path checks `isHighRiskDestination`; `live` only for
+  `LIVE_TRUSTED_CALLERS`; global daily caps. `pnpm twilio:setup` changes the Twilio account only with `--apply`.
+- Port 7310 (API), 7318 (container smoke). Secrets only in `.env` (gitignored): never print their values.
 - ConversationRelay protocol reference: https://www.twilio.com/docs/voice/conversationrelay/websocket-messages
 - better-sqlite3 pinned to 12.4.1 (13.x crashes on Node 22.12).

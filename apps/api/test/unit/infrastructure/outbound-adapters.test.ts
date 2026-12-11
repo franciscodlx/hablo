@@ -105,6 +105,7 @@ describe('SqliteMissionRepository.dialsSince', () => {
     await repository.save({ ...mission, id: 'ms_3', requesterPhone: '+1999' });
     expect(await repository.dialsSince('+525512345678', new Date('2026-12-10T00:00:00Z'))).toBe(3);
     expect(await repository.dialsSince('+525512345678', new Date('2026-12-11T00:00:00Z'))).toBe(0);
+    expect(await repository.dialsSince(null, new Date('2026-12-10T00:00:00Z'))).toBe(4);
     repository.close();
   });
 });
