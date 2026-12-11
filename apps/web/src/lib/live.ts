@@ -56,7 +56,20 @@ export type LiveEvent =
       readonly mission: MissionView;
       readonly at: string;
     }
-  | { readonly type: 'sms'; readonly conversationId: string; readonly body: string; readonly at: string };
+  | {
+      readonly type: 'sms';
+      readonly conversationId: string;
+      readonly body: string;
+      /** `in`: the caller texted Hablo (ADR 0023). */
+      readonly direction?: 'in' | 'out';
+      readonly at: string;
+    };
+
+/** A text message on the mission: from Hablo, or a reply from the caller (ADR 0023). */
+export interface Sms {
+  readonly body: string;
+  readonly fromCaller: boolean;
+}
 
 export interface CallState {
   readonly callSid: string;
@@ -69,7 +82,7 @@ export interface LiveState {
   readonly lines: readonly LineEvent[];
   readonly calls: readonly CallState[];
   readonly mission: MissionView | null;
-  readonly sms: readonly string[];
+  readonly sms: readonly Sms[];
 }
 
 export const emptyLive: LiveState = { lines: [], calls: [], mission: null, sms: [] };
@@ -92,7 +105,7 @@ export function reduceLive(state: LiveState, event: LiveEvent): LiveState {
     case 'mission':
       return { ...state, mission: event.mission };
     case 'sms':
-      return { ...state, sms: [...state.sms, event.body] };
+      return { ...state, sms: [...state.sms, { body: event.body, fromCaller: event.direction === 'in' }] };
   }
 }
 

@@ -44,7 +44,7 @@ no telephony costs) with a random `LIVE_SECRET` and `PRESENTER_KEY`. The `tunnel
 
    ```bash
    pnpm twilio:setup            # dry run: what would change, and the dialing permissions
-   pnpm twilio:setup --apply    # numbers → /twilio/voice and /twilio/receptionist; creates the TwiML App
+   pnpm twilio:setup --apply    # numbers → /twilio/voice (+ texts → /twilio/sms) and /twilio/receptionist; creates the TwiML App
    ```
 
 4. For calls from the browser, create an **API key** in the Console (Account → API keys) and put

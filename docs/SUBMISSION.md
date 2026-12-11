@@ -64,7 +64,8 @@ no answer or voicemail means it tries again later, at the other side's business 
 out from the number's time zone. Ask at 11 PM and Hablo says: "They're closed now; I'll call when they
 open, Friday at 9." Each retry is texted to you, and the call back comes once, with the result. Call
 Hablo again while a call is waiting and it opens with that call: "Cancel it" or "better tomorrow at 7,
-they open at 7" is one sentence. You can also say when right away: "call them tomorrow at 10".
+they open at 7" is one sentence. Or don't call at all: **reply to the text** with "CANCELAR" or "mañana 7",
+and Hablo texts back what it did. You can also say when right away: "call them tomorrow at 10".
 
 Call again and Hablo greets you by name: "Call the clinic again" is one sentence. It only remembers
 callers whose number the carrier verifies, says so out loud, and forgets you when you ask.
@@ -76,13 +77,14 @@ callers whose number the carrier verifies, says so out loud, and forgets you whe
   with what the caller actually heard, DTMF in and `sendDigits` out. One orchestrator runs four kinds of
   legs on the same protocol: the intake, the mission call, the live consult and the result callback.
 - **Twilio Programmable Voice and Messaging**: signed voice webhooks, outbound calls through the REST API
-  with answering machine detection and status callbacks, SMS for the result, Voice JS SDK access tokens
+  with answering machine detection and status callbacks, SMS for the result and retries, a signed inbound
+  SMS webhook that answers replies with TwiML `<Message>` (respecting Twilio's opt-out keywords), Voice JS SDK access tokens
   for calls from the browser, and STIR/SHAKEN verification to decide whom Hablo may remember.
 - **Meta Muse** is the only model: streamed chat completions with tool calls (`draft_mission`,
   `confirm_mission`, `press_keys`, `wait_silently`, `ask_caller`, `report_outcome`, `forget_me`…).
   Tokens go straight to text-to-speech; reasoning effort stays minimal for a fast first word.
 - **Node 22 + TypeScript**, hexagonal architecture with ESLint-enforced layer boundaries, SQLite,
-  React 19 for the web app (WCAG 2.2 AA, checked with axe), 22 architecture decision records.
+  React 19 for the web app (WCAG 2.2 AA, checked with axe), 23 architecture decision records.
 - **Retries that survive restarts**: a scheduled try is a mission state in SQLite, swept by the server
   on a timer; every try passes the same dial policy and daily limits again.
 - A **simulated phone network** plays Twilio's part (signed webhooks, the relay protocol, menus, hold,
@@ -116,7 +118,7 @@ callers whose number the carrier verifies, says so out loud, and forgets you whe
 - Safety by construction: an explicit fresh "yes" enforced in code, the AI disclosure fixed in code,
   signed webhooks and relay handshakes, sealed caller memory (HMAC-keyed, AES-GCM) that only verified
   callers can use or erase.
-- 229 API tests, Playwright + axe end to end on desktop and mobile (including a busy clinic that
+- 237 API tests, Playwright + axe end to end on desktop and mobile (including a busy clinic that
   Hablo tries again until it answers).
 
 ### What we learned
@@ -128,7 +130,7 @@ more than any prompt trick.
 
 ### What's next for Hablo
 
-- Let callers answer the retry text ("reply CANCEL") to manage a waiting call without calling.
+- Reach callers on WhatsApp through Twilio, where many of them already live.
 - More languages as ConversationRelay voices allow, and a caller-chosen voice.
 - Partnerships with community organizations that already help immigrants and older adults with calls.
 

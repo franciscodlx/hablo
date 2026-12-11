@@ -57,7 +57,14 @@ export type LiveEvent =
       readonly mission: MissionView;
       readonly at: string;
     }
-  | { readonly type: 'sms'; readonly conversationId: string; readonly body: string; readonly at: string };
+  | {
+      readonly type: 'sms';
+      readonly conversationId: string;
+      readonly body: string;
+      /** `in`: the caller texted Hablo (ADR 0023). Absent: Hablo texted the caller. */
+      readonly direction?: 'in' | 'out';
+      readonly at: string;
+    };
 
 /** Where live events go. Publishing never fails the call: a broken view must not break a phone call. */
 export interface LiveFeed {

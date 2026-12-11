@@ -5,7 +5,7 @@ school, a utility. You explain what you need in your own language, Hablo reads t
 your "yes" it calls them in _their_ language: it navigates the phone menu, holds, **calls you on a second
 line if they need something only you know**, and finally texts and calls you back with the result. Busy
 line, no answer, closed for the night? **It tries again at their business hours** and keeps you posted,
-and you can call back to move or cancel a call that is still waiting.
+and you can move or cancel a call that is still waiting by calling back or just replying to the text.
 
 Built for the **Twilio Voice AI Hackathon — Track 1: The Voice AI Agent**, on **Twilio ConversationRelay**,
 powered by **Meta Muse**.
@@ -19,10 +19,11 @@ powered by **Meta Muse**.
 people with speech or hearing difficulties, and anyone who dreads phone calls. Phone calls are still how
 most of the world gets things done, so they shouldn't be a barrier.
 
-> Status: **feature-complete (9 of 9)**: intake, outbound call, phone menus, live consult, result callback
+> Status: **feature-complete (10 of 10)**: intake, outbound call, phone menus, live consult, result callback
 > and SMS, a web app to try it (by typing, from the browser, or "call me") with a live view of every line,
 > a hardened production image with toll-fraud guards, memory for returning callers, evals, and calls
-> that span days (retries at business hours) that you can move or cancel. See [Roadmap](#roadmap).
+> that span days (retries at business hours) that you can move or cancel by voice or by text. See
+> [Roadmap](#roadmap).
 
 ```text
 📞 Ana calls Hablo
@@ -114,6 +115,10 @@ What works so far:
   sentence. You can also say when at the start ("call them tomorrow at 10"). Times are the place's local
   time, never at night, at most a week ahead. Only verified numbers and Hablo's own web clients can touch
   pending calls, so a spoofed caller ID can't cancel yours.
+- **Or just answer the text** ([ADR 0023](docs/adr/0023-replies-to-texts.md)): reply CANCELAR (CANCEL
+  CALL, ANNULER…) or a time like "mañana 7" to the retry SMS; Muse reads the reply and Hablo texts back
+  what it did. A text can only cancel or move the sender's own waiting call, never place one, and
+  Twilio's STOP/HELP keywords stay Twilio's.
 - **Handles real phone systems** ([ADR 0013](docs/adr/0013-phone-menus-and-hold.md)): presses keys in
   phone menus, stays silent on hold, and never introduces itself to a recording.
 - **Asks you mid-call** ([ADR 0011](docs/adr/0011-live-consult-instead-of-conference.md)): when they need
@@ -188,7 +193,7 @@ pnpm container:smoke             # the image as deployed: refuses unsafe setting
 pnpm infra:apply                 # Hablo's own Cloudflare Tunnel + DNS record (OpenTofu, deploy/infra)
 pnpm deploy:homelab [--sync-env] [--tunnel]  # build on the homelab, start app + tunnel connector, health check
 pnpm smoke                       # checks a running server (SMOKE_URL); --mission runs a text-call mission
-pnpm twilio:setup [--apply]      # numbers + TwiML App → the deployment; reports dialing permissions
+pnpm twilio:setup [--apply]      # numbers (voice + texts) + TwiML App → the deployment; dialing permissions
 pnpm eval [--model=muse]         # evals: outcomes, disclosure, languages, barge-in, latency (Muse costs tokens)
 pnpm screenshots                 # regenerates docs/screenshots/ (README and Devpost gallery)
 ```
@@ -243,12 +248,13 @@ deploy/                compose (hardened app + tunnel connector), deploy, contai
 
 ## Quality
 
-- 229 API tests (Vitest): domain, call session (barge-in, preemption, tool loops, quiet turns, keys, notes,
+- 237 API tests (Vitest): domain, call session (barge-in, preemption, tool loops, quiet turns, keys, notes,
   failures, time limit, lazy opening), tools, dispatcher and dial policy, consult broker, adapters (Muse,
   Twilio REST + SMS, SQLite), and full missions over HTTP + WebSocket through the simulated phone network:
   phone menu, live consult, unreachable caller, answering machines, busy, no-answer, SMS and callback;
   retries at business hours (time zones, weekends, horizon, late statuses, the clinic's busy line);
-  pending calls (cancel, move, chosen times across DST, only the owner, verified callers only);
+  pending calls (cancel, move, chosen times across DST, only the owner, verified callers only); text
+  replies (keywords, Muse-read times, Twilio keywords, rate limit, signed webhook);
   the web API with the live view over SSE; production config, toll-fraud guards and drain; caller
   memory (sealed storage, verified callers only, forget me). ~97 % line coverage.
 - Evals (`pnpm eval`, ADR 0020): scripted calls through the real server, scored on outcome, AI
@@ -275,6 +281,8 @@ deploy/                compose (hardened app + tunnel connector), deploy, contai
    number's time zone, "they're closed, I'll call when they open", SMS updates, the demo clinic's busy line.
 9. ✅ **Pending calls**: Hablo greets you with what is still waiting; cancel or move it in one sentence
    (phone or "Call Hablo about this call" on the web), or choose the time when you ask.
+10. ✅ **Text replies**: answer the retry SMS with CANCELAR or a new time ("mañana 7"); signed inbound
+    webhook, Muse reads the reply, TwiML answer, Twilio keywords left alone, `pnpm call` `/sms`.
 
 ## License
 

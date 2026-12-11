@@ -60,3 +60,10 @@ export function answerTwiml(plan: AnswerPlan, settings: RelayTwimlSettings): str
 export function hangupTwiml(): string {
   return `${XML_HEADER}<Response><Hangup/></Response>`;
 }
+
+/** Answer to an incoming text (ADR 0023): one message back, or an empty response for none. */
+export function messageTwiml(text: string | null): string {
+  return text === null
+    ? `${XML_HEADER}<Response/>`
+    : `${XML_HEADER}<Response><Message>${escapeXml(text)}</Message></Response>`;
+}

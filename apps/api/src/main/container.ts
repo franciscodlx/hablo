@@ -10,6 +10,7 @@ import { ConsultBroker } from '../application/consult-broker.js';
 import { LiveMissionRepository } from '../application/live-missions.js';
 import { MissionDispatcher } from '../application/mission-dispatcher.js';
 import { DEMO_CLINIC } from '../application/receptionist.js';
+import { SmsReplies } from '../application/sms-replies.js';
 import {
   type LanguageModel,
   type Logger,
@@ -242,6 +243,7 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
       desk: frontDesk,
       dispatcher,
       broker,
+      smsReplies: new SmsReplies({ missions, model, clock: systemClock, logger: log, feed }),
       latency: () => latency.summary(),
       logger: log,
       webDist: config.WEB_DIST,

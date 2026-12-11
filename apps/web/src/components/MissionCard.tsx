@@ -1,5 +1,5 @@
 import { LANGUAGE_LABELS } from '../lib/languages';
-import { type MissionView, nextTryText, statusText } from '../lib/live';
+import { type MissionView, nextTryText, type Sms, statusText } from '../lib/live';
 
 const OUTCOME: Readonly<Record<NonNullable<MissionView['outcome']>['status'], string>> = {
   achieved: '✅ Achieved',
@@ -17,10 +17,7 @@ const REASONS: Readonly<Record<string, string>> = {
 };
 
 /** The mission at a glance: who, what, where it stands, and the result. */
-export function MissionCard(props: {
-  readonly mission: MissionView | null;
-  readonly sms: readonly string[];
-}) {
+export function MissionCard(props: { readonly mission: MissionView | null; readonly sms: readonly Sms[] }) {
   const { mission } = props;
   const nextTry = mission === null ? null : nextTryText(mission);
   if (mission === null) {
@@ -90,11 +87,17 @@ export function MissionCard(props: {
           {REASONS[mission.failure] ?? mission.failure.replaceAll('-', ' ')}
         </p>
       )}
-      {props.sms.map((body) => (
-        <p key={body} className="sms" lang={mission.requesterLanguage}>
-          <span aria-hidden="true">💬 </span>
-          <span className="visually-hidden">Text message sent: </span>
-          {body}
+      {props.sms.map((sms, index) => (
+        <p
+          key={`${String(index)}-${sms.body}`}
+          className={sms.fromCaller ? 'sms sms--in' : 'sms'}
+          lang={mission.requesterLanguage}
+        >
+          <span aria-hidden="true">{sms.fromCaller ? '↩️ ' : '💬 '}</span>
+          <span className="visually-hidden">
+            {sms.fromCaller ? 'Text message you sent: ' : 'Text message sent: '}
+          </span>
+          {sms.body}
         </p>
       ))}
     </section>

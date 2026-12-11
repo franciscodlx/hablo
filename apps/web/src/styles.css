@@ -665,3 +665,11 @@ textarea {
 .call-again p {
   margin: 0.35rem 0 0;
 }
+
+.sms--in {
+  margin-left: 2rem;
+  border-radius: 18px 18px 4px 18px;
+  background: var(--paper);
+  color: var(--ink);
+  border: 2px solid var(--border);
+}

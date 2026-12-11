@@ -261,13 +261,13 @@ export function retrySms(language: LanguageCode, report: MissionReport, when: st
   const why = failureWords(language, report.failure);
   switch (language) {
     case 'en-US':
-      return `Hablo: I couldn't reach ${report.targetName} yet (${why}). I'll try again ${when} and call you back with the result.`;
+      return `Hablo: I couldn't reach ${report.targetName} yet (${why}). I'll try again ${when} and call you back with the result. Reply CANCEL CALL, or a new time like "tomorrow 7".`;
     case 'es-MX':
-      return `Hablo: todavía no pude hablar con ${report.targetName} (${why}). Lo vuelvo a intentar el ${when} y te llamo con el resultado.`;
+      return `Hablo: todavía no pude hablar con ${report.targetName} (${why}). Lo vuelvo a intentar el ${when} y te llamo con el resultado. Responde CANCELAR o una nueva hora, como «mañana 7».`;
     case 'pt-BR':
-      return `Hablo: ainda não consegui falar com ${report.targetName} (${why}). Tento de novo ${when} e te ligo com o resultado.`;
+      return `Hablo: ainda não consegui falar com ${report.targetName} (${why}). Tento de novo ${when} e te ligo com o resultado. Responda CANCELAR ou um novo horário, como «amanhã 7».`;
     case 'fr-FR':
-      return `Hablo : je n'ai pas encore pu joindre ${report.targetName} (${why}). Je réessaie ${when} et je vous rappelle avec le résultat.`;
+      return `Hablo : je n'ai pas encore pu joindre ${report.targetName} (${why}). Je réessaie ${when} et je vous rappelle avec le résultat. Répondez ANNULER ou une nouvelle heure, comme « demain 7 ».`;
   }
 }
 
@@ -296,4 +296,74 @@ export function pendingGreeting(
     case 'en-US':
       return `${first === null ? 'Hi' : `Welcome back, ${first}`}. It's Hablo, your AI assistant.${remembers ? " I remember your recent calls; if you'd rather I forget them, just say so." : ''} Your call to ${targetName} is still pending: I'll try again ${when}. Should I change it or cancel it, or call someone else?`;
   }
+}
+
+/** What Hablo texts back when someone replies to its retry SMS (ADR 0023). */
+export type SmsReply =
+  | { readonly kind: 'nothing-pending' }
+  | { readonly kind: 'cancelled'; readonly targetName: string }
+  | { readonly kind: 'moved'; readonly targetName: string; readonly when: string }
+  | { readonly kind: 'bad-time' }
+  | { readonly kind: 'not-understood' };
+
+export function smsReplyWords(language: LanguageCode, reply: SmsReply): string {
+  const table: Readonly<Record<LanguageCode, (reply: SmsReply) => string>> = {
+    'en-US': (r) => {
+      switch (r.kind) {
+        case 'nothing-pending':
+          return 'Hablo: there is no pending call for this number. Call me to ask for one.';
+        case 'cancelled':
+          return `Hablo: done, I cancelled your call to ${r.targetName}.`;
+        case 'moved':
+          return `Hablo: done, I'll call ${r.targetName} ${r.when}.`;
+        case 'bad-time':
+          return 'Hablo: I can only call between 7 AM and 8 PM their time, within a week. Send another time.';
+        case 'not-understood':
+          return 'Hablo: sorry, I did not get that. Reply CANCEL CALL, or a new time like "tomorrow 7".';
+      }
+    },
+    'es-MX': (r) => {
+      switch (r.kind) {
+        case 'nothing-pending':
+          return 'Hablo: no tengo llamadas pendientes para este número. Llámame para pedir una.';
+        case 'cancelled':
+          return `Hablo: listo, cancelé tu llamada a ${r.targetName}.`;
+        case 'moved':
+          return `Hablo: listo, llamo a ${r.targetName} el ${r.when}.`;
+        case 'bad-time':
+          return 'Hablo: solo llamo de 7 a 20 h, hora de allá, y hasta dentro de una semana. Mándame otra hora.';
+        case 'not-understood':
+          return 'Hablo: perdón, no te entendí. Responde CANCELAR o una nueva hora, como «mañana 7».';
+      }
+    },
+    'pt-BR': (r) => {
+      switch (r.kind) {
+        case 'nothing-pending':
+          return 'Hablo: não há ligações pendentes para este número. Me ligue para pedir uma.';
+        case 'cancelled':
+          return `Hablo: pronto, cancelei sua ligação para ${r.targetName}.`;
+        case 'moved':
+          return `Hablo: pronto, ligo para ${r.targetName} ${r.when}.`;
+        case 'bad-time':
+          return 'Hablo: só ligo das 7h às 20h no horário de lá, em até uma semana. Mande outro horário.';
+        case 'not-understood':
+          return 'Hablo: desculpe, não entendi. Responda CANCELAR ou um novo horário, como «amanhã 7».';
+      }
+    },
+    'fr-FR': (r) => {
+      switch (r.kind) {
+        case 'nothing-pending':
+          return 'Hablo : aucun appel en attente pour ce numéro. Appelez-moi pour en demander un.';
+        case 'cancelled':
+          return `Hablo : c'est fait, j'ai annulé votre appel à ${r.targetName}.`;
+        case 'moved':
+          return `Hablo : c'est fait, j'appelle ${r.targetName} ${r.when}.`;
+        case 'bad-time':
+          return "Hablo : j'appelle seulement de 7 h à 20 h, heure locale, dans la semaine. Envoyez une autre heure.";
+        case 'not-understood':
+          return "Hablo : pardon, je n'ai pas compris. Répondez ANNULER ou une nouvelle heure, comme « demain 7 ».";
+      }
+    },
+  };
+  return table[language](reply);
 }

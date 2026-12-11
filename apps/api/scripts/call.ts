@@ -7,12 +7,13 @@
  *   /lang es-MX text    → say it with a detected language
  *   /keys 5551234#      → press keypad digits
  *   /interrupt          → barge in on the reply being spoken
+ *   /sms mañana 7       → text Hablo's number (a reply to its retry SMS, ADR 0023)
  *   /quit               → hang up
  */
 import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 
-import { SimulatedCall } from './lib/twilio-simulator.js';
+import { SimulatedCall, textHablo } from './lib/twilio-simulator.js';
 
 const { values } = parseArgs({
   // pnpm may forward a literal `--` separator.
@@ -64,6 +65,16 @@ async function handle(line: string): Promise<boolean> {
   if (line === '/quit') return false;
   if (line === '/interrupt') {
     call.interrupt(speaking.split(' ').slice(0, 4).join(' '));
+    return true;
+  }
+  if (line.startsWith('/sms ')) {
+    const endpoint = {
+      serverUrl,
+      publicBaseUrl,
+      ...(signing && authToken !== undefined ? { authToken } : {}),
+    };
+    const reply = await textHablo(endpoint, { from: values.from, body: line.slice(5).trim() });
+    console.log(`💬 ${reply ?? '(no reply)'}`);
     return true;
   }
   speaking = '';

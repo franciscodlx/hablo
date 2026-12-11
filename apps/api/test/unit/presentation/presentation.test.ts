@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { parseInbound } from '../../../src/presentation/relay/relay-messages.js';
 import { isValidTwilioSignature, twilioSignature } from '../../../src/shared/twilio-signature.js';
-import { answerTwiml, escapeXml, hangupTwiml } from '../../../src/presentation/twilio/twiml.js';
+import { answerTwiml, escapeXml, hangupTwiml, messageTwiml } from '../../../src/presentation/twilio/twiml.js';
 
 describe('Twilio signatures', () => {
   // Worked example from https://www.twilio.com/docs/usage/webhooks/webhooks-security
@@ -80,6 +80,8 @@ describe('TwiML', () => {
       '<Say language="en-US">Busy &lt;now&gt;</Say><Hangup/>',
     );
     expect(hangupTwiml()).toContain('<Hangup/>');
+    expect(messageTwiml('Tom & Jerry <3')).toContain('<Message>Tom &amp; Jerry &lt;3</Message>');
+    expect(messageTwiml(null)).toContain('<Response/>');
     expect(escapeXml('<a href="x">')).toBe('&lt;a href=&quot;x&quot;&gt;');
   });
 });

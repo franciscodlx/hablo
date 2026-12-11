@@ -10,6 +10,7 @@ import { WebSocketServer } from 'ws';
 import { type AnswerPlan, type CallDesk } from '../application/call-desk.js';
 import { type ConsultBroker } from '../application/consult-broker.js';
 import { type MissionDispatcher } from '../application/mission-dispatcher.js';
+import { type SmsReplies } from '../application/sms-replies.js';
 import { type OutboundLeg } from '../application/ports.js';
 import { type Logger } from '../application/ports.js';
 import { type LatencySummary } from '../domain/latency.js';
@@ -17,7 +18,7 @@ import { maskPhone } from '../domain/phone.js';
 import { handleRelayConnection, type RelayConnectionSettings } from './relay/relay-connection.js';
 import { registerWebApi, type WebApiDependencies } from './web-api.js';
 import { isValidTwilioSignature } from '../shared/twilio-signature.js';
-import { answerTwiml, hangupTwiml, type RelayTwimlSettings } from './twilio/twiml.js';
+import { answerTwiml, hangupTwiml, messageTwiml, type RelayTwimlSettings } from './twilio/twiml.js';
 
 export interface HttpSettings {
   /** Public https origin Twilio reaches, without trailing slash. */
@@ -34,6 +35,8 @@ export interface HttpDependencies {
   readonly desk: CallDesk;
   readonly dispatcher: MissionDispatcher;
   readonly broker: ConsultBroker;
+  /** Replies to Hablo's texts (ADR 0023). Absent: incoming texts get no answer. */
+  readonly smsReplies?: SmsReplies;
   readonly latency: () => LatencySummary;
   /** The browser-facing API and live view (ADR 0014, 0015). */
   readonly web?: WebApiDependencies;
@@ -49,6 +52,7 @@ export const VOICE_ENDED_PATH = '/twilio/voice/ended';
 export const OUTBOUND_PATH = '/twilio/outbound';
 export const OUTBOUND_STATUS_PATH = '/twilio/outbound/status';
 export const RECEPTIONIST_PATH = '/twilio/receptionist';
+export const SMS_PATH = '/twilio/sms';
 
 export function relayUrl(publicBaseUrl: string): string {
   return `${publicBaseUrl.replace(/^http/u, 'ws')}${RELAY_PATH}`;
@@ -168,6 +172,17 @@ export function createHttpApp(deps: HttpDependencies): Express {
       else await deps.dispatcher.onCallStatus(missionId, leg, status, params['CallSid']);
     }
     res.status(204).end();
+  });
+
+  /** Someone texted Hablo's number, usually a reply to a retry SMS (ADR 0023). */
+  app.post(SMS_PATH, twilioOnly, async (req, res) => {
+    const params = formParams(req.body);
+    const from = params['From'] ?? '';
+    const reply =
+      from === '' || deps.smsReplies === undefined
+        ? null
+        : await deps.smsReplies.receive({ from, to: params['To'] ?? '', body: params['Body'] ?? '' });
+    res.type('text/xml').send(messageTwiml(reply));
   });
 
   /** The demo receptionist's own number (ADR 0010). */

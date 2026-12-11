@@ -175,7 +175,7 @@ describe('retry wording (ADR 0021)', () => {
     const when = whenWords('es-MX', at, '+525512345678', '+14155550134');
     expect(when).toBe('viernes, 11:00 a.m. GMT-6');
     expect(retrySms('es-MX', { ...confirmed, failure: 'busy' }, when)).toBe(
-      'Hablo: todavía no pude hablar con la clínica Sunrise (la línea estaba ocupada). Lo vuelvo a intentar el viernes, 11:00 a.m. GMT-6 y te llamo con el resultado.',
+      'Hablo: todavía no pude hablar con la clínica Sunrise (la línea estaba ocupada). Lo vuelvo a intentar el viernes, 11:00 a.m. GMT-6 y te llamo con el resultado. Responde CANCELAR o una nueva hora, como «mañana 7».',
     );
     expect(whenWords('en-US', at, 'client:hablo-web-0123456789ab', '+14155550134')).toBe(
       'Friday, 9:00 AM PST',

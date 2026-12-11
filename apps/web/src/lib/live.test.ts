@@ -69,7 +69,7 @@ describe('live view model', () => {
     expect(activeCallerLine(state)?.callSid).toBe('CA3');
     expect(linesOf(state, ['intake'])).toHaveLength(1);
     expect(state.mission?.status).toBe('calling');
-    expect(state.sms).toEqual(['Hablo: listo']);
+    expect(state.sms).toEqual([{ body: 'Hablo: listo', fromCaller: false }]);
   });
 
   it('has no caller line when only Hablo is on the phone', () => {

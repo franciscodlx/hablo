@@ -9,6 +9,7 @@ import { MISSION_BRIEF_HEADING } from '../../application/mission-prompt.js';
 import { languageName, type LanguageCode, SUPPORTED_LANGUAGES } from '../../domain/language.js';
 import { type LanguageModel, type LlmEvent, type LlmRequest } from '../../application/ports.js';
 import { RECEPTIONIST_HEADING } from '../../application/receptionist.js';
+import { SMS_REPLY_HEADING } from '../../application/sms-replies.js';
 
 /**
  * Offline stand-in for Muse (ADR 0003): a few rules per persona that run the whole flow end to end, so
@@ -36,6 +37,7 @@ export class RuleLanguageModel implements LanguageModel {
     if (request.system.includes(CONSULT_HEADING)) return consultRules(request);
     if (request.system.includes(CALLBACK_HEADING)) return callbackRules(request);
     if (request.system.includes(SIMULATED_CALLER_HEADING)) return simulatedCallerRules(request);
+    if (request.system.includes(SMS_REPLY_HEADING)) return smsReplyRules(request);
     return this.intake(request);
   }
 
@@ -473,4 +475,22 @@ function pendingCall(system: string): { readonly missionId: string; readonly tom
   if (missionId === undefined || today === null) return null;
   const next = new Date(Date.UTC(Number(today[1]), Number(today[2]) - 1, Number(today[3]) + 1));
   return { missionId, tomorrow: next.toISOString().slice(0, 10) };
+}
+
+/** A text reply to a pending call (ADR 0023): cancel, "tomorrow 7", or not understood. */
+function smsReplyRules(request: LlmRequest): LlmEvent[] {
+  const last = request.messages.at(-1);
+  const text = last?.role === 'user' ? last.text : '';
+  if (word(text, 'cancel|cancela|cancelar|annuler|anular|ya no')) return [toolCall('cancel_pending', {})];
+  const hour = /(?:tomorrow|ma[ñn]ana|amanh[aã]|demain)\D{0,12}(\d{1,2})/iu.exec(text)?.[1];
+  const today = /Local time there now: (\d{4})-(\d{2})-(\d{2})/u.exec(request.system);
+  if (hour !== undefined && today !== null) {
+    const next = new Date(Date.UTC(Number(today[1]), Number(today[2]) - 1, Number(today[3]) + 1));
+    return [
+      toolCall('reschedule_pending', {
+        localTime: `${next.toISOString().slice(0, 10)}T${hour.padStart(2, '0')}:00`,
+      }),
+    ];
+  }
+  return [toolCall('not_understood', {})];
 }

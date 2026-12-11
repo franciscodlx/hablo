@@ -112,7 +112,7 @@ describe('calls that span days (ADR 0021)', () => {
     expect(messenger.sent).toEqual([
       {
         to: '+525512345678',
-        body: 'Hablo: todavía no pude hablar con la clínica Sunrise (nadie contestó). Lo vuelvo a intentar el jueves, 12:30 p.m. GMT-6 y te llamo con el resultado.',
+        body: 'Hablo: todavía no pude hablar con la clínica Sunrise (nadie contestó). Lo vuelvo a intentar el jueves, 12:30 p.m. GMT-6 y te llamo con el resultado. Responde CANCELAR o una nueva hora, como «mañana 7».',
       },
     ]);
     // No callback for a try: only when the mission is over.

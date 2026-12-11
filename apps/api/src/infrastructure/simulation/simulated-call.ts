@@ -278,6 +278,25 @@ export class SimulatedCall {
  * POSTs a form to the server exactly as Twilio would to `publicUrl`: same path and query, signed with
  * the auth token over the public URL. Returns the response body (TwiML).
  */
+/**
+ * Texts Hablo's number as Twilio Messaging would (ADR 0023): a signed incoming-SMS webhook. Returns the
+ * reply Hablo sends back (`<Message>`), or `null` for none.
+ */
+export async function textHablo(
+  endpoint: SimulatorEndpoint,
+  message: { readonly from: string; readonly body: string; readonly to?: string },
+): Promise<string | null> {
+  const xml = await postTwilioForm(endpoint, `${endpoint.publicBaseUrl ?? endpoint.serverUrl}/twilio/sms`, {
+    AccountSid: 'ACsimulator',
+    MessageSid: `SM${randomBytes(16).toString('hex')}`,
+    From: message.from,
+    To: message.to ?? '+15550001111',
+    Body: message.body,
+  });
+  const reply = /<Message>([\s\S]*?)<\/Message>/u.exec(xml)?.[1];
+  return reply === undefined ? null : unescapeXml(reply);
+}
+
 export async function postTwilioForm(
   endpoint: SimulatorEndpoint,
   publicUrl: string,

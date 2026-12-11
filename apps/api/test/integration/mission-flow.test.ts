@@ -2,7 +2,7 @@ import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { startLocalServer, type LocalServer } from '../../scripts/lib/local-server.js';
-import { SimulatedCall } from '../../scripts/lib/twilio-simulator.js';
+import { SimulatedCall, textHablo } from '../../scripts/lib/twilio-simulator.js';
 import { type OutboundLeg, type PlaceCallRequest } from '../../src/application/ports.js';
 import { DEMO_CLINIC } from '../../src/application/receptionist.js';
 import { welcomeBack } from '../../src/domain/phrases.js';
@@ -250,6 +250,45 @@ describe('a whole mission through the simulated phone network', () => {
     }).format(new Date(mission!.nextAttemptAt!));
     expect(local9).toBe('09');
     expect(sms).toHaveLength(1); // the busy notice; a time the caller chose needs no text
+  });
+
+  it('a reply to the retry SMS moves the call (ADR 0023)', async () => {
+    const { local, sms } = await start(undefined, { RETRY_BUSY_SECONDS: '600' });
+    const { call } = await SimulatedCall.dial({
+      serverUrl: local.url,
+      authToken: local.authToken,
+      from: '+525512345678',
+    });
+    await call.say(
+      `Hola, soy Ana Ruiz. Llama a la clínica Sunrise al ${DEMO_CLINIC.busyLine} para una cita.`,
+      'es-MX',
+    );
+    await call.say('Sí', 'es-MX');
+    await call.say('No, gracias', 'es-MX');
+    await call.closed;
+    const deadline = Date.now() + 10_000;
+    while (sms.length === 0) {
+      if (Date.now() > deadline) throw new Error('no retry SMS');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(sms[0]?.body).toContain('Responde CANCELAR o una nueva hora');
+
+    const endpoint = { serverUrl: local.url, authToken: local.authToken };
+    const reply = await textHablo(endpoint, { from: '+525512345678', body: 'mañana a las 9' });
+    expect(reply).toMatch(/^Hablo: listo, llamo a la clínica Sunrise el /u);
+    expect((await local.container.missions.recent(1))[0]).toMatchObject({
+      status: 'scheduled',
+      failure: 'requested',
+    });
+    expect(await textHablo(endpoint, { from: '+525512345678', body: 'STOP' })).toBeNull();
+    expect(await textHablo(endpoint, { from: '+525512345678', body: 'Cancelar' })).toBe(
+      'Hablo: listo, cancelé tu llamada a la clínica Sunrise.',
+    );
+    await request(local.url)
+      .post('/twilio/sms')
+      .type('form')
+      .send({ From: '+525512345678', Body: 'Cancelar' })
+      .expect(403);
   });
 
   it('skips the SMS when it is disabled, and still calls back', async () => {

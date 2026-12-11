@@ -48,9 +48,17 @@ interface IncomingNumber {
   readonly phone_number: string;
   readonly voice_url: string | null;
   readonly voice_method: string;
+  readonly sms_url: string | null;
+  readonly sms_method: string;
 }
 
-async function pointNumber(label: string, phone: string | undefined, path: string): Promise<void> {
+/** Voice webhook of a number, and its incoming-text webhook when `smsPath` is given (ADR 0023). */
+async function pointNumber(
+  label: string,
+  phone: string | undefined,
+  path: string,
+  smsPath?: string,
+): Promise<void> {
   if (phone === undefined || phone === '') {
     console.log(`- ${label}: not set in .env, skipped`);
     return;
@@ -66,11 +74,23 @@ async function pointNumber(label: string, phone: string | undefined, path: strin
   const wanted = `${base}${path}`;
   if (number.voice_url === wanted && number.voice_method === 'POST') {
     console.log(`✓ ${label} ${phone} → POST ${wanted}`);
+  } else {
+    console.log(`${apply ? '→' : '!'} ${label} ${phone}: ${number.voice_url ?? '(none)'} → POST ${wanted}`);
+    if (apply)
+      await twilio(`${api}/IncomingPhoneNumbers/${number.sid}.json`, {
+        VoiceUrl: wanted,
+        VoiceMethod: 'POST',
+      });
+  }
+  if (smsPath === undefined) return;
+  const sms = `${base}${smsPath}`;
+  if (number.sms_url === sms && number.sms_method === 'POST') {
+    console.log(`✓ ${label} ${phone} texts → POST ${sms}`);
     return;
   }
-  console.log(`${apply ? '→' : '!'} ${label} ${phone}: ${number.voice_url ?? '(none)'} → POST ${wanted}`);
+  console.log(`${apply ? '→' : '!'} ${label} ${phone} texts: ${number.sms_url ?? '(none)'} → POST ${sms}`);
   if (apply)
-    await twilio(`${api}/IncomingPhoneNumbers/${number.sid}.json`, { VoiceUrl: wanted, VoiceMethod: 'POST' });
+    await twilio(`${api}/IncomingPhoneNumbers/${number.sid}.json`, { SmsUrl: sms, SmsMethod: 'POST' });
 }
 
 async function pointApp(): Promise<void> {
@@ -122,7 +142,7 @@ async function geoPermissions(): Promise<void> {
 
 console.log(`Twilio → ${base}${apply ? '' : ' (dry run: add --apply to change it)'}`);
 try {
-  await pointNumber("Hablo's number", process.env['TWILIO_PHONE_NUMBER'], '/twilio/voice');
+  await pointNumber("Hablo's number", process.env['TWILIO_PHONE_NUMBER'], '/twilio/voice', '/twilio/sms');
   await pointNumber('Demo receptionist', process.env['DEMO_RECEPTIONIST_NUMBER'], '/twilio/receptionist');
   await pointApp();
   await geoPermissions();

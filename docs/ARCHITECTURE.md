@@ -151,6 +151,16 @@ caller ─▶ Twilio ─▶ Cloudflare edge ─▶ cloudflared (nitro-lab) ─�
 - Web: `POST /api/text-calls {continueFrom: {conversationId, key}}` → `WebPhone.start` dials again as
   the client that started that conversation.
 
+## Text replies (ADR 0023)
+
+- `POST /twilio/sms` (signed) → `SmsReplies.receive({from, body})` → TwiML `<Message>` or `<Response/>`.
+- Twilio keywords (STOP, HELP, CANCEL…) get no reply; a bare CANCEL also cancels the pending call.
+- Plain cancel words skip the model. Other replies go to the model with tools `cancel_pending`,
+  `reschedule_pending(localTime)` and `not_understood` (8 s timeout). Times use `chooseTime`
+  (ADR 0022).
+- Only `pendingFor(from)[0]` can change; 10 texts per number per hour. Replies appear on the live feed
+  (`sms` with `direction`).
+
 ## Latency
 
 `CallSession` reports, per turn, `firstTokenMs` (end of the caller's speech → first token sent to TTS)
