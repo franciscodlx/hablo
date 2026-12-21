@@ -31,6 +31,23 @@ describe('loadConfig', () => {
     expect(config.TRUST_PROXY).toBe('loopback');
   });
 
+  it('treats empty variables copied from .env.example as absent, so defaults apply', () => {
+    const blank = Object.fromEntries(
+      [
+        'RETRY_AFTER_SECONDS',
+        'RETRY_BUSY_SECONDS',
+        'RETRY_MAX_ATTEMPTS',
+        'OUTBOUND_MODE',
+        'SMS_ENABLED',
+        'PORT',
+      ].map((name) => [name, '']),
+    );
+    const config = loadConfig({ ...blank, RETRY_HORIZON_HOURS: '  ' });
+    expect(config).toMatchObject({ OUTBOUND_MODE: 'simulated', SMS_ENABLED: true, PORT: 7310 });
+    expect(config.retry).toEqual({ maxAttempts: 3, afterSeconds: 30, busySeconds: 15, horizonHours: 72 });
+    expect(problems({ ...production, ...blank })).toEqual([]);
+  });
+
   it('allows the public showcase in production: simulated, signed, https, a stable live secret', () => {
     const config = loadConfig({ ...production });
     expect(config.PUBLIC_BASE_URL).toBe('https://hablo.example.com');

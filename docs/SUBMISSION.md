@@ -44,7 +44,9 @@ Track 1: The Voice AI Agent
 Phone calls are still how most of the world gets things done: booking a doctor, calling the landlord,
 the school, the electricity company. For the 280 million people who live in a language that isn't their
 own, for older adults, for people with speech or hearing difficulties, and for anyone with phone anxiety,
-that one call can block everything else. Translation apps help you talk; they don't make the call.
+that one call can block everything else. Live translation still leaves you on the phone, doing the
+talking, the waiting and the menus. We wanted to hand the whole call over, from any phone, without an
+app.
 
 ### What it does
 
@@ -69,6 +71,27 @@ and Hablo texts back what it did. You can also say when right away: "call them t
 
 Call again and Hablo greets you by name: "Call the clinic again" is one sentence. It only remembers
 callers whose number the carrier verifies, says so out loud, and forgets you when you ask.
+
+### How Hablo is different
+
+Letting an AI make a call for you is not a new wish. Google's Ask for Me and Duplex call businesses for
+information or bookings, Pine AI handles customer-service calls, and apps like CallBridge and AI Call
+place calls in English for people who speak another language. Hablo is built around what those leave
+open for the people we have in mind:
+
+- **No app, no smartphone needed.** You call a phone number and talk. An older adult on a landline can
+  use it the same way as anyone else, and browser calls and text calls are there for everyone else.
+- **You stay in the loop during the call.** When the other side needs something only you know, Hablo
+  puts them on hold and calls you on a second line, in your language, instead of guessing or giving up.
+- **Real phone systems, real follow-through.** It presses menu keys and waits on hold. It retries busy
+  lines at the other side's business hours, lets you cancel or move a waiting call by voice or by
+  replying to a text, and calls you back with the result.
+- **Both sides, any of four languages.** The caller and the callee can each speak English, Spanish,
+  Portuguese or French, in any combination, switching mid-call.
+- **Trust enforced in code, measured in CI.** The AI disclosure is the first sentence of every call and
+  is fixed in code. Nothing is dialed without a fresh "yes", and toll-fraud guards block premium
+  numbers. Evals gate every commit on disclosure, language, barge-in and latency. It is open source
+  (MIT).
 
 ### How we built it
 
