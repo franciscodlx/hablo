@@ -1,6 +1,6 @@
 import { type ToolCall, Transcript, type Message } from '../domain/conversation.js';
 import { type LanguageCode, matchLanguage } from '../domain/language.js';
-import { phrasesFor } from '../domain/phrases.js';
+import { phrasesFor, saysGoodbye } from '../domain/phrases.js';
 import { type CallChannel, type Clock, type LanguageModel, type Logger } from './ports.js';
 import { type ToolBox, type ToolContext } from './tools/tool.js';
 
@@ -46,6 +46,11 @@ export interface CallSessionOptions {
   readonly digitMode?: 'until-pound' | 'single';
   /** Every line of the call as it happens, for the live view (ADR 0014). */
   readonly onLine?: (speaker: 'caller' | 'hablo' | 'note' | 'keys', text: string) => void;
+  /**
+   * Hang up after a reply that ends in a goodbye, even if the model did not call `end_call`. On for the
+   * legs with the caller (intake, consult, callback), so nobody is left on an open line.
+   */
+  readonly endsOnGoodbye?: boolean;
 }
 
 interface RunningTurn {
@@ -58,13 +63,18 @@ const DEFAULT_MAX_TOOL_ROUNDS = 4;
 const SPOKEN_CHARS_PER_SECOND = 14;
 const MAX_GOODBYE_WAIT_MS = 6000;
 
+/** Model failures in a row before Hablo stops apologizing and hangs up. */
+const MAX_MODEL_FAILURES = 2;
+
 /**
  * One live phone call (ADR 0002). Pure orchestration: ConversationRelay events in, speech out.
  *
  * - A new caller turn or a barge-in aborts the reply being generated (ADR 0004).
  * - The transcript keeps what the caller heard: interrupted replies are cut where speech stopped.
  * - Tool calls run between model rounds; their effects (language, hang-up) apply to the call.
- * - Any model failure becomes a spoken apology: the caller never hears silence.
+ * - Any model failure becomes a spoken apology: the caller never hears silence. Two in a row: Hablo says it
+ *   is unavailable and hangs up, instead of looping.
+ * - On legs with the caller, a reply that ends in a goodbye hangs up even without `end_call`.
  */
 export class CallSession {
   private readonly transcript = new Transcript();
@@ -75,6 +85,8 @@ export class CallSession {
   private queue: Promise<void> = Promise.resolve();
   private latestSpeech = 0;
   private ended = false;
+  /** Model failures in a row: after `MAX_MODEL_FAILURES`, Hablo apologizes and hangs up. */
+  private failuresInARow = 0;
   private pendingOpening: string | null = null;
 
   constructor(private readonly options: CallSessionOptions) {
@@ -219,6 +231,8 @@ export class CallSession {
     let rounds = 0;
     let endReason: string | null = null;
     let quiet = false;
+    /** The fixed line spoken when the model failed (the goodbye to wait for). */
+    let apology: string | null = null;
 
     let closed = false;
     const closeReply = (): void => {
@@ -270,15 +284,25 @@ export class CallSession {
       }
       // A quiet turn still closes with an empty reply: the other side knows Hablo is done for now.
       closeReply();
+      this.failuresInARow = 0;
+      if (endReason === null && this.options.endsOnGoodbye === true && saysGoodbye(spoken))
+        endReason = 'goodbye';
     } catch (error) {
       if (signal.aborted) return;
       logger.error({ callSid: this.options.call.callSid, err: describe(error) }, 'turn failed');
-      const line = phrasesFor(this.language).technicalProblem;
+      this.failuresInARow += 1;
+      // A model that keeps failing (down, out of quota) must not trap the caller in apologies.
+      const givingUp = this.failuresInARow >= MAX_MODEL_FAILURES;
+      const phrases = phrasesFor(this.language);
+      const line = givingUp ? phrases.unavailable : phrases.technicalProblem;
       channel.speak(line, { last: true, language: this.language });
       closed = true;
       this.transcript.addAssistant(line);
       this.options.onLine?.('hablo', `${spoken} ${line}`.trim());
-      return;
+      if (givingUp) {
+        endReason = 'model-unavailable';
+        apology = line;
+      }
     } finally {
       // An aborted reply is still closed, or ConversationRelay would glue the next reply onto it.
       if (spoken !== '') closeReply();
@@ -291,7 +315,7 @@ export class CallSession {
         });
       }
     }
-    if (endReason !== null) await this.hangUp(endReason, spoken);
+    if (endReason !== null) await this.hangUp(endReason, apology ?? spoken);
   }
 
   /** One streamed model reply. Whatever was spoken is recorded, even if the round is aborted. */

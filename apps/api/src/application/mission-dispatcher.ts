@@ -330,7 +330,9 @@ export class MissionDispatcher {
       statusCallbackUrl: settings.statusCallbackUrl(mission.id, leg),
       timeoutSeconds: settings.ringTimeoutSeconds,
       timeLimitSeconds: settings.timeLimitSeconds,
-      machineDetection: settings.machineDetection,
+      // The demo receptionist is Hablo's own number answering with a menu, which answering-machine
+      // detection takes for a voicemail greeting: it is never a machine.
+      machineDetection: settings.machineDetection && to !== settings.rules.demoNumber,
     });
   }
 }

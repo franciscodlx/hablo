@@ -8,7 +8,12 @@ import { type LanguageCode } from '../../../src/domain/language.js';
 import { phrasesFor } from '../../../src/domain/phrases.js';
 import { FixedClock, instant, RecordingChannel, ScriptedModel, text, tool } from '../../support/fakes.js';
 
-function session(model: ScriptedModel, tools: readonly Tool[] = [], language: LanguageCode = 'en-US') {
+function session(
+  model: ScriptedModel,
+  tools: readonly Tool[] = [],
+  language: LanguageCode = 'en-US',
+  endsOnGoodbye = false,
+) {
   const channel = new RecordingChannel();
   const samples: TurnSample[] = [];
   const call = new CallSession({
@@ -21,6 +26,7 @@ function session(model: ScriptedModel, tools: readonly Tool[] = [], language: La
     systemPrompt: ({ language: current }) => `prompt in ${current}`,
     onTurn: (sample) => samples.push(sample),
     wait: instant,
+    endsOnGoodbye,
   });
   return { call, channel, samples };
 }
@@ -141,6 +147,42 @@ describe('CallSession', () => {
       role: 'assistant',
       text: phrasesFor('en-US').technicalProblem,
     });
+  });
+
+  it('after two model failures in a row, says Hablo is unavailable and hangs up', async () => {
+    const { call, channel } = session(new ScriptedModel([['fail'], [text('Sure.')], ['fail'], ['fail']]));
+    await call.onCallerSpeech('hello');
+    await call.onCallerSpeech('hello again'); // a good turn resets the count
+    await call.onCallerSpeech('are you there?');
+    expect(channel.ends).toEqual([]);
+    await call.onCallerSpeech('hello?');
+    expect(channel.replies).toEqual([
+      phrasesFor('en-US').technicalProblem,
+      'Sure.',
+      phrasesFor('en-US').technicalProblem,
+      phrasesFor('en-US').unavailable,
+    ]);
+    expect(channel.ends).toEqual([{ reason: 'model-unavailable' }]);
+  });
+
+  it('hangs up after a goodbye on legs with the caller, even if the model forgot end_call', async () => {
+    const goodbye = () => new ScriptedModel([[text('Gracias, Amado. '), text('Adiós.')]]);
+    const withCaller = session(goodbye(), [], 'es-MX', true);
+    await withCaller.call.onCallerSpeech('Es todo.', 'es-MX');
+    expect(withCaller.channel.ends).toEqual([{ reason: 'goodbye' }]);
+
+    const withClinic = session(goodbye(), [], 'es-MX', false);
+    await withClinic.call.onCallerSpeech('Es todo.', 'es-MX');
+    expect(withClinic.channel.ends).toEqual([]);
+
+    const question = session(
+      new ScriptedModel([[text('¿Algo más antes de decir adiós?')]]),
+      [],
+      'es-MX',
+      true,
+    );
+    await question.call.onCallerSpeech('Hmm.', 'es-MX');
+    expect(question.channel.ends).toEqual([]);
   });
 
   it('on barge-in aborts the reply and keeps only what the caller heard', async () => {

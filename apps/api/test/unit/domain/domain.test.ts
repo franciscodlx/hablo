@@ -19,7 +19,7 @@ import {
   validateDraft,
 } from '../../../src/domain/mission.js';
 import { isE164, maskPhone, normalizePhone } from '../../../src/domain/phone.js';
-import { phrasesFor } from '../../../src/domain/phrases.js';
+import { phrasesFor, saysGoodbye } from '../../../src/domain/phrases.js';
 
 describe('language', () => {
   it('maps recognizer tags to the closest supported language', () => {
@@ -187,5 +187,27 @@ describe('latency', () => {
       turnP95Ms: 1100,
       interruptions: 0,
     });
+  });
+});
+
+describe('saysGoodbye', () => {
+  it('spots a closing farewell in any of the four languages, never a question', () => {
+    for (const reply of [
+      'Gracias, Amado. Adiós.',
+      'Listo, te llamo con el resultado. ¡Hasta luego!',
+      'Thanks for calling. Goodbye.',
+      'Perfect, bye!',
+      'Obrigado. Tchau.',
+      'Merci, au revoir.',
+    ])
+      expect(saysGoodbye(reply), reply).toBe(true);
+    for (const reply of [
+      '',
+      '¿Hago la llamada?',
+      'Adiós no, todavía falta la hora. ¿A qué hora te queda?',
+      'I will call the clinic now and call you back.',
+      'Goodbye? Is there anything else?',
+    ])
+      expect(saysGoodbye(reply), reply).toBe(false);
   });
 });

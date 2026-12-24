@@ -165,7 +165,10 @@ describe('calls by typing stay on the simulated network (ADR 0025)', () => {
     // A phone caller's mission is a real dial, never flagged, with the real waits.
     await missions.save(mission(PHONE, '+14155550134', 'ms_2'));
     await dispatcher.afterIntake('CAms_2');
-    expect(caller.calls[2]).toMatchObject({ to: '+19784044487' });
+    // The demo receptionist answers with a menu: answering-machine detection would take it for a
+    // voicemail greeting, so it is never asked for there.
+    expect(caller.calls[2]).toMatchObject({ to: '+19784044487', machineDetection: false });
+    expect(caller.calls[0]).toMatchObject({ machineDetection: true });
     expect(caller.calls[2]).not.toHaveProperty('simulated');
   });
 

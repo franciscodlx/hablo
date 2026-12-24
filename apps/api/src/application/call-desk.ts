@@ -371,6 +371,7 @@ export class CallDesk {
       logger: this.deps.logger,
       systemPrompt: profile.systemPrompt,
       ...(profile.digitMode === undefined ? {} : { digitMode: profile.digitMode }),
+      endsOnGoodbye: leg === 'intake' || leg === 'consult' || leg === 'callback',
       ...(this.deps.onTurn === undefined ? {} : { onTurn: this.deps.onTurn }),
       ...(this.deps.onInterrupt === undefined ? {} : { onInterrupt: this.deps.onInterrupt }),
       ...(this.deps.wait === undefined ? {} : { wait: this.deps.wait }),

@@ -11,6 +11,8 @@ export interface Phrases {
   readonly technicalProblem: string;
   readonly busy: string;
   readonly timeUp: string;
+  /** The model keeps failing: Hablo apologizes and hangs up instead of looping. */
+  readonly unavailable: string;
 }
 
 const PHRASES: Readonly<Record<LanguageCode, Phrases>> = {
@@ -21,6 +23,7 @@ const PHRASES: Readonly<Record<LanguageCode, Phrases>> = {
     technicalProblem: "Sorry, I'm having a technical problem. Please give me a moment and say that again.",
     busy: 'Hablo is helping other callers right now. Please call again in a few minutes. Goodbye.',
     timeUp: "We've reached the time limit for this call. Your request is saved. Goodbye.",
+    unavailable: "I'm sorry, Hablo isn't available right now. Please call again a little later. Goodbye.",
   },
   'es-MX': {
     greeting:
@@ -29,6 +32,8 @@ const PHRASES: Readonly<Record<LanguageCode, Phrases>> = {
     technicalProblem: 'Perdón, tengo un problema técnico. Dame un momento y repítemelo, por favor.',
     busy: 'Hablo está atendiendo otras llamadas en este momento. Llama de nuevo en unos minutos. Hasta luego.',
     timeUp: 'Llegamos al límite de tiempo de esta llamada. Tu solicitud quedó guardada. Hasta luego.',
+    unavailable:
+      'Lo siento, Hablo no está disponible en este momento. Llama de nuevo en un rato. Hasta luego.',
   },
   'pt-BR': {
     greeting:
@@ -37,6 +42,7 @@ const PHRASES: Readonly<Record<LanguageCode, Phrases>> = {
     technicalProblem: 'Desculpe, estou com um problema técnico. Me dê um momento e repita, por favor.',
     busy: 'O Hablo está atendendo outras pessoas agora. Ligue de novo em alguns minutos. Tchau.',
     timeUp: 'Chegamos ao limite de tempo desta ligação. Seu pedido foi salvo. Tchau.',
+    unavailable: 'Desculpe, o Hablo não está disponível agora. Ligue de novo daqui a pouco. Tchau.',
   },
   'fr-FR': {
     greeting:
@@ -46,11 +52,26 @@ const PHRASES: Readonly<Record<LanguageCode, Phrases>> = {
       "Pardon, j'ai un problème technique. Laissez-moi un instant et répétez, s'il vous plaît.",
     busy: "Hablo aide d'autres personnes en ce moment. Rappelez dans quelques minutes. Au revoir.",
     timeUp: "Nous avons atteint la durée maximale de l'appel. Votre demande est enregistrée. Au revoir.",
+    unavailable: "Désolé, Hablo n'est pas disponible pour le moment. Rappelez un peu plus tard. Au revoir.",
   },
 };
 
 export function phrasesFor(language: LanguageCode): Phrases {
   return PHRASES[language];
+}
+
+const FAREWELL =
+  /(?:^|[\s,.;:¡!])(?:adiós|adios|hasta luego|hasta pronto|nos vemos|goodbye|bye|take care|tchau|até logo|até mais|adeus|au revoir|à bientôt|bonne journée)[\s.!]*$/iu;
+
+/**
+ * Whether a reply ends the conversation with a goodbye (in any of the four languages, as the caller may
+ * switch): its last words are a farewell, not a question. Hablo then hangs up even if the model forgot
+ * to call `end_call`, so the caller is never left on an open line.
+ */
+export function saysGoodbye(reply: string): boolean {
+  const text = reply.trim();
+  if (text === '' || text.endsWith('?')) return false;
+  return FAREWELL.test(text);
 }
 
 /**

@@ -432,7 +432,12 @@ describe('demo mode with calls by typing next to real calls (ADR 0025)', () => {
     while (twilio.calls.length === 0 && Date.now() < deadline)
       await new Promise((resolve) => setTimeout(resolve, 20));
     expect(twilio.calls).toHaveLength(1);
-    expect(twilio.calls[0]).toMatchObject({ leg: 'mission', to: '+19784044487', from: '+19789515418' });
+    expect(twilio.calls[0]).toMatchObject({
+      leg: 'mission',
+      to: '+19784044487',
+      from: '+19789515418',
+      machineDetection: false,
+    });
     expect(twilio.calls[0]).not.toHaveProperty('simulated');
     const [mission] = await server.container.missions.recent(1);
     expect(mission).toMatchObject({ status: 'calling', requesterPhone: '+525512345678', attempts: 1 });
