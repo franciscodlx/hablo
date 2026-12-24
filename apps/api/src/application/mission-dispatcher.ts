@@ -34,6 +34,11 @@ export interface DispatchSettings {
   readonly rules: OutboundRules;
   /** Calls that span days (ADR 0021). */
   readonly retry: RetryRules;
+  /**
+   * Real SMS (ADR 0026): only callers whose number starts with this prefix can reply to Hablo's texts
+   * (same country as Hablo's number); others are told to call. Absent: everyone can reply (simulated).
+   */
+  readonly textRepliesFrom?: string;
   /** Retry rules of calls by typing, on the simulated network (ADR 0025). Absent: `retry`. */
   readonly textRetry?: RetryRules;
   /** Caller ID of outbound calls and SMS: Hablo's Twilio number. */
@@ -209,7 +214,12 @@ export class MissionDispatcher {
     if (messenger === undefined || mission.requesterPhone.startsWith('client:')) return;
     if (!decideFollowUp(mission, settings.rules).ok) return;
     const when = whenWords(mission.requesterLanguage, at, mission.requesterPhone, mission.targetPhone);
-    const body = retrySms(mission.requesterLanguage, mission, when);
+    // With real SMS a reply reaches Hablo only from its own country; elsewhere texts may come from a
+    // carrier short code, so the caller is told to call instead (ADR 0026).
+    const prefix = settings.textRepliesFrom;
+    const callHablo =
+      prefix === undefined || mission.requesterPhone.startsWith(prefix) ? undefined : settings.from;
+    const body = retrySms(mission.requesterLanguage, mission, when, callHablo);
     try {
       await messenger.sendSms({ to: mission.requesterPhone, from: settings.from, body });
       this.deps.feed?.publish({
@@ -223,20 +233,23 @@ export class MissionDispatcher {
     }
   }
 
-  /** Calls the caller back, for a consult or with the result. Returns false if it cannot be placed. */
-  async placeFollowUp(mission: Mission, leg: Exclude<OutboundLeg, 'mission'>): Promise<boolean> {
+  /**
+   * Calls the caller back, for a consult or with the result. Returns the call's SID, or null if it cannot
+   * be placed.
+   */
+  async placeFollowUp(mission: Mission, leg: Exclude<OutboundLeg, 'mission'>): Promise<string | null> {
     const decision = decideFollowUp(mission, this.deps.settings.rules);
     if (!decision.ok) {
       this.deps.logger.warn({ missionId: mission.id, leg, reason: decision.reason }, 'follow-up not dialed');
-      return false;
+      return null;
     }
     try {
       const { callSid } = await this.place(mission, leg, decision.to);
       this.deps.logger.info({ missionId: mission.id, leg, callSid }, 'follow-up dialed');
-      return true;
+      return callSid;
     } catch (error) {
       this.deps.logger.error({ missionId: mission.id, leg, err: describe(error) }, 'follow-up not placed');
-      return false;
+      return null;
     }
   }
 
@@ -256,7 +269,7 @@ export class MissionDispatcher {
     const textable = !mission.requesterPhone.startsWith('client:');
     if (messenger !== undefined && textable && decideFollowUp(mission, settings.rules).ok) {
       try {
-        const body = smsSummary(mission.requesterLanguage, mission);
+        const body = smsSummary(mission.requesterLanguage, mission, settings.from);
         await messenger.sendSms({ to: mission.requesterPhone, from: settings.from, body });
         this.deps.feed?.publish({
           type: 'sms',
@@ -330,9 +343,11 @@ export class MissionDispatcher {
       statusCallbackUrl: settings.statusCallbackUrl(mission.id, leg),
       timeoutSeconds: settings.ringTimeoutSeconds,
       timeLimitSeconds: settings.timeLimitSeconds,
-      // The demo receptionist is Hablo's own number answering with a menu, which answering-machine
-      // detection takes for a voicemail greeting: it is never a machine.
-      machineDetection: settings.machineDetection && to !== settings.rules.demoNumber,
+      // Answering-machine detection only where a machine is worth telling apart: the target. Not the demo
+      // receptionist (Hablo's own number, whose menu sounds like a voicemail greeting), and not the
+      // caller, who just asked for this call: detection hung up on real people answering (ADR 0026), and
+      // a result left on their voicemail is still a result.
+      machineDetection: settings.machineDetection && leg === 'mission' && to !== settings.rules.demoNumber,
     });
   }
 }

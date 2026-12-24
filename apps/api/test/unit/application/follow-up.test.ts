@@ -148,6 +148,28 @@ describe('ConsultBroker (ADR 0011)', () => {
     );
   });
 
+  it('ties each question to its consult call: an earlier call ending leaves a newer question alone (ADR 0026)', async () => {
+    const { missions, caller, broker } = harness();
+    await missions.save(calling);
+    await broker.ask('ms_1', 'Date of birth?');
+    expect(caller.calls[0]).toMatchObject({ leg: 'consult', machineDetection: false });
+    expect(await broker.answer('ms_1', 'February 1, 1960', 'CAout1')).toBe(true);
+    await broker.ask('ms_1', 'Tuesday at 9 or at 11:30?');
+    expect((await missions.findById('ms_1'))?.consults.at(-1)).toMatchObject({
+      status: 'asked',
+      callSid: 'CAout2',
+    });
+    // The first consult call ends (and its status arrives) after the second question went out.
+    await broker.unreachable('ms_1', 'CAout1');
+    expect(await broker.answer('ms_1', 'too late', 'CAout1')).toBe(false);
+    expect((await missions.findById('ms_1'))?.consults.at(-1)).toMatchObject({ status: 'asked' });
+    expect(await broker.answer('ms_1', 'At 9, please', 'CAout2')).toBe(true);
+    expect((await missions.findById('ms_1'))?.consults.at(-1)).toMatchObject({
+      status: 'answered',
+      answer: 'At 9, please',
+    });
+  });
+
   it('delivers the answer to the live mission call as a note', async () => {
     const { missions, broker } = harness();
     await missions.save(askCaller(calling, 'Date of birth?', clock.now()));
@@ -255,7 +277,7 @@ describe('MissionDispatcher · telling the caller (ADR 0012)', () => {
   it('reports follow-ups that cannot be placed', async () => {
     const { caller, dispatcher } = harness();
     caller.failWith = new Error('Twilio down');
-    expect(await dispatcher.placeFollowUp(completed, 'callback')).toBe(false);
+    expect(await dispatcher.placeFollowUp(completed, 'callback')).toBeNull();
   });
 
   it('tells the caller when the mission call ends without an outcome, and ignores other legs', async () => {

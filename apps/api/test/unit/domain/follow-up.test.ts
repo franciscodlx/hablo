@@ -14,6 +14,8 @@ import {
 } from '../../../src/domain/mission.js';
 import { decideFollowUp, type OutboundRules } from '../../../src/domain/outbound-policy.js';
 import {
+  displayPhone,
+  retrySms,
   callbackOpening,
   consultOpening,
   failureReport,
@@ -161,5 +163,41 @@ describe('follow-up phrases (ADR 0012)', () => {
     const body = smsSummary('en-US', long);
     expect(body).toHaveLength(600);
     expect(body.endsWith('…')).toBe(true);
+  });
+});
+
+describe('texts a caller can act on (ADR 0026)', () => {
+  const report = {
+    targetName: 'la clínica Sunrise',
+    outcome: null,
+    failure: 'busy',
+  };
+  it('tells callers whose replies cannot reach Hablo to call instead', () => {
+    expect(retrySms('es-MX', report, 'el jueves, 9:39', '+19789515418')).toContain(
+      'Para cancelarla o cambiar la hora, llámame al +1 978 951 5418.',
+    );
+    expect(retrySms('es-MX', report, 'el jueves, 9:39', '+19789515418')).not.toContain('Responde');
+    expect(retrySms('en-US', report, 'Thursday', '+19789515418')).toContain('call me at +1 978 951 5418');
+    expect(retrySms('es-MX', report, 'el jueves, 9:39')).toContain('Responde CANCELAR');
+  });
+
+  it('says how to decide when the other side needs the caller', () => {
+    const needs = {
+      targetName: 'la clínica Sunrise',
+      failure: null,
+      outcome: {
+        status: 'needs_caller',
+        callerSummary: 'La clínica ofreció martes a las 9 y a las 11:30. Necesito que elijas uno.',
+        details: [],
+      },
+    };
+    expect(smsSummary('es-MX', needs, '+19789515418')).toBe(
+      'Hablo: tu llamada a la clínica Sunrise. La clínica ofreció martes a las 9 y a las 11:30. Necesito que elijas uno. Para decidir, llámame al +1 978 951 5418.',
+    );
+    const achieved = { ...needs, outcome: { ...needs.outcome, status: 'achieved', callerSummary: 'Listo.' } };
+    expect(smsSummary('es-MX', achieved, '+19789515418')).toBe(
+      'Hablo: tu llamada a la clínica Sunrise. Listo.',
+    );
+    expect(displayPhone('+525512345678')).toBe('+525512345678');
   });
 });

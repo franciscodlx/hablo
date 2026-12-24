@@ -143,7 +143,7 @@ open for the people we have in mind:
 - Safety by construction: an explicit fresh "yes" enforced in code, the AI disclosure fixed in code,
   signed webhooks and relay handshakes, sealed caller memory (HMAC-keyed, AES-GCM) that only verified
   callers can use or erase.
-- 254 API tests, Playwright + axe end to end on desktop and mobile (including a busy clinic that
+- 258 API tests, Playwright + axe end to end on desktop and mobile (including a busy clinic that
   Hablo tries again until it answers).
 
 ### What we learned

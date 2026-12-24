@@ -83,6 +83,11 @@ export interface Consult {
   /** `asked` → `answered` | `unreachable`. */
   readonly status: 'asked' | 'answered' | 'unreachable';
   readonly askedAt: string;
+  /**
+   * The consult call carrying this question (ADR 0026). The end of an earlier consult call, or its late
+   * status, must not settle a newer question.
+   */
+  readonly callSid?: string;
 }
 
 const MAX_CONSULTS = 2;
@@ -285,6 +290,24 @@ export function settleConsult(mission: Mission, answer: string | null): Mission 
 
 export function openConsult(mission: Mission): Consult | null {
   return mission.consults.find((consult) => consult.status === 'asked') ?? null;
+}
+
+/** The open question is being carried by the consult call `callSid`. */
+export function attachConsultCall(mission: Mission, callSid: string): Mission {
+  return {
+    ...mission,
+    consults: mission.consults.map((consult) =>
+      consult.status === 'asked' ? { ...consult, callSid } : consult,
+    ),
+  };
+}
+
+/**
+ * Whether an event of the consult call `callSid` concerns the open question: always when either side
+ * does not know its call, never when the open question rides on another call.
+ */
+export function consultCallMatches(consult: Consult, callSid: string | undefined): boolean {
+  return callSid === undefined || consult.callSid === undefined || consult.callSid === callSid;
 }
 
 /** The mission is over (completed or failed) and the caller has not been told yet. */

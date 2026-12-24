@@ -1,6 +1,13 @@
 import { z } from 'zod';
 
-import { askCaller, MissionError, openConsult, settleConsult } from '../domain/mission.js';
+import {
+  askCaller,
+  attachConsultCall,
+  consultCallMatches,
+  MissionError,
+  openConsult,
+  settleConsult,
+} from '../domain/mission.js';
 import { type CallSession } from './call-session.js';
 import { type MissionDispatcher } from './mission-dispatcher.js';
 import { type Clock, type Logger, type MissionRepository } from './ports.js';
@@ -47,29 +54,37 @@ export class ConsultBroker implements CallerConsultant {
       throw error;
     }
     await missions.save(asking);
-    const placed = await dispatcher.placeFollowUp(asking, 'consult');
-    if (!placed) {
+    const callSid = await dispatcher.placeFollowUp(asking, 'consult');
+    if (callSid === null) {
       await missions.save(settleConsult(asking, null));
       return `${name} cannot be reached right now. Decide without it if you may, or report needs_caller.`;
     }
+    // The consult call may already have been answered: attach the call to the latest state.
+    const latest = await missions.findById(missionId);
+    if (latest !== null && openConsult(latest) !== null)
+      await missions.save(attachConsultCall(latest, callSid));
     return `Calling ${name} now with your question. Ask them to hold for a moment, then call wait_silently. ${name}'s answer will arrive as a bracketed note.`;
   }
 
-  /** The caller answered on the consult line. */
-  async answer(missionId: string, answer: string): Promise<boolean> {
+  /** The caller answered on the consult line `callSid`. */
+  async answer(missionId: string, answer: string, callSid?: string): Promise<boolean> {
     const mission = await this.deps.missions.findById(missionId);
     const open = mission === null ? null : openConsult(mission);
-    if (mission === null || open === null) return false;
+    if (mission === null || open === null || !consultCallMatches(open, callSid)) return false;
     await this.deps.missions.save(settleConsult(mission, answer));
     const name = mission.requesterName ?? 'The caller';
     await this.deliver(missionId, `${name} answered your question "${open.question}": ${answer}`);
     return true;
   }
 
-  /** The consult line ended without an answer (no answer, voicemail, hung up). */
-  async unreachable(missionId: string): Promise<void> {
+  /**
+   * The consult line `callSid` ended without an answer (no answer, voicemail, hung up). An earlier
+   * consult call ending after a newer question was asked leaves that question alone.
+   */
+  async unreachable(missionId: string, callSid?: string): Promise<void> {
     const mission = await this.deps.missions.findById(missionId);
-    if (mission === null || openConsult(mission) === null) return;
+    const open = mission === null ? null : openConsult(mission);
+    if (mission === null || open === null || !consultCallMatches(open, callSid)) return;
     await this.deps.missions.save(settleConsult(mission, null));
     const name = mission.requesterName ?? 'The caller';
     await this.deliver(
@@ -102,10 +117,10 @@ export function relayAnswerTool(missionId: string, broker: ConsultBroker): Tool 
         required: ['answer'],
       },
     },
-    async run(args): Promise<ToolOutcome> {
+    async run(args, context): Promise<ToolOutcome> {
       const parsed = answerSchema.safeParse(args);
       if (!parsed.success) return { content: `Error: ${parsed.error.issues[0]?.message ?? 'invalid'}` };
-      const delivered = await broker.answer(missionId, parsed.data.answer);
+      const delivered = await broker.answer(missionId, parsed.data.answer, context.callSid);
       return {
         content: delivered
           ? 'Passed on. Thank them, say goodbye and call end_call.'

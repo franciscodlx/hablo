@@ -18,12 +18,20 @@ simulated network could not:
    nothing happened until the caller hung up on their own.
 3. **A failing model trapped the caller in apologies.** When Muse hit its monthly spend limit (HTTP 429),
    every turn became "Sorry, I'm having a technical problem… say that again", until the call's time limit.
+4. **A second question was lost.** The clinic asked two things in a row. The first consult call was still
+   saying goodbye when Hablo dialed the second one. The first call's end (and its `completed` status) then
+   settled the _new_ question as unreachable, so when the caller answered the second call, Hablo hung up
+   on them.
+5. **The result callback hung up on the caller.** Answering-machine detection reported `machine_start` for
+   a Mexican mobile that a person answered, so Hablo hung up and the caller missed the result.
+6. **Replies to texts in Mexico went nowhere.** Texts to Mexican phones arrive from a carrier short code
+   (76400), not from Hablo's number, so "Reply CANCELAR" could never be delivered.
 
 ## Decision
 
 1. **No answering-machine detection toward the demo receptionist.** The dispatcher asks for it only when
    the number dialed is not `DEMO_RECEPTIONIST_NUMBER`. That number is Hablo's own, and never a machine.
-   Real targets, and callbacks to the caller, keep detection (ADR 0013, 0021).
+   Real targets keep detection (ADR 0013, 0021); see also 5.
 2. **A goodbye hangs up.** On the legs with the caller (intake, consult, callback), a reply whose last
    words are a farewell (`saysGoodbye`, in all four languages, never a question) ends the call, as if the
    model had called `end_call`. The legs with the clinic keep relying on the model, which also has to
@@ -31,6 +39,13 @@ simulated network could not:
 3. **Two model failures in a row end the call.** The first failure is still an apology and an invitation
    to repeat. The second says Hablo is unavailable right now, asks the caller to call again later, and
    hangs up. A turn that works resets the count.
+4. **Each question rides on its own call.** The consult records the CallSid that carries it. The end, the
+   status callback or an answer from another consult call never settles it.
+5. **Answering-machine detection only on the mission leg** to a real target. The consult and the callback
+   ring the person who just asked for the call. A result left on their voicemail is still a result.
+6. **Texts say how to answer.** With real SMS, only callers in the same country as Hablo's number (+1) are
+   told to reply. Everyone else is told to call Hablo's number to cancel or change the time. When the other
+   side needs the caller (`needs_caller`), the result SMS ends with "To decide, call me at …".
 
 ## Consequences
 

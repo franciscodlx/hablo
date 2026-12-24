@@ -162,6 +162,10 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
       },
       retry: config.retry,
       textRetry: config.textRetry,
+      ...((config.OUTBOUND_MODE === 'demo' || config.OUTBOUND_MODE === 'live') &&
+      config.TWILIO_PHONE_NUMBER !== undefined
+        ? { textRepliesFrom: countryPrefix(config.TWILIO_PHONE_NUMBER) }
+        : {}),
       from: config.TWILIO_PHONE_NUMBER ?? '+15550001111',
       answerUrl: outboundUrl(OUTBOUND_PATH),
       statusCallbackUrl: outboundUrl(OUTBOUND_STATUS_PATH),
@@ -370,4 +374,9 @@ function busyLineOnce(): (request: PlaceCallRequest) => AnswerScenario {
     tried.add(missionId);
     return 'busy';
   };
+}
+
+/** The country calling code of a number, for the few Hablo is configured with (+1, +52…). */
+function countryPrefix(phone: string): string {
+  return phone.startsWith('+1') ? '+1' : phone.slice(0, 3);
 }

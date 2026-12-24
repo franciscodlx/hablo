@@ -155,7 +155,11 @@ function failureWords(language: LanguageCode, failure: string | null): string {
 export interface MissionReport {
   readonly targetName: string;
   readonly requesterName?: string;
-  readonly outcome: { readonly callerSummary: string; readonly details: readonly string[] } | null;
+  readonly outcome: {
+    readonly callerSummary: string;
+    readonly details: readonly string[];
+    readonly status?: string;
+  } | null;
   readonly failure: string | null;
   /** Tries made so far (ADR 0021). */
   readonly attempts?: number;
@@ -198,7 +202,7 @@ export function consultOpening(
 const SMS_LIMIT = 600;
 
 /** The SMS summary sent to the caller when the mission ends (ADR 0012). Plain text, no links. */
-export function smsSummary(language: LanguageCode, report: MissionReport): string {
+export function smsSummary(language: LanguageCode, report: MissionReport, callHablo?: string): string {
   const failed = failureWords(language, report.failure) + triesWords(language, report.attempts ?? 0);
   const details = report.outcome?.details.slice(0, 3).join(' · ') ?? '';
   const result = report.outcome?.callerSummary;
@@ -220,9 +224,21 @@ export function smsSummary(language: LanguageCode, report: MissionReport): strin
         ? `Hablo : je n'ai pas pu joindre ${report.targetName} : ${failed}. Rappelez-moi pour réessayer.`
         : `Hablo : votre appel à ${report.targetName}. ${result}`,
   };
-  const text = details === '' ? lines[language] : `${lines[language]} (${details})`;
+  // The other side needs the caller (a choice, a detail): say how to get back to Hablo.
+  const callMe =
+    callHablo !== undefined && report.outcome?.status === 'needs_caller'
+      ? ` ${CALL_ME_BACK[language]} ${displayPhone(callHablo)}.`
+      : '';
+  const text = (details === '' ? lines[language] : `${lines[language]} (${details})`) + callMe;
   return text.length <= SMS_LIMIT ? text : `${text.slice(0, SMS_LIMIT - 1)}…`;
 }
+
+const CALL_ME_BACK: Readonly<Record<LanguageCode, string>> = {
+  'en-US': 'To decide, call me at',
+  'es-MX': 'Para decidir, llámame al',
+  'pt-BR': 'Para decidir, me ligue no',
+  'fr-FR': 'Pour décider, appelez-moi au',
+};
 
 /** What to say on the callback when the mission failed: no model needed. */
 export function failureReport(language: LanguageCode, report: MissionReport): string {
@@ -277,19 +293,34 @@ export function whenWords(
 /**
  * The SMS sent when a try reached nobody and another one is scheduled (ADR 0021): why, and when Hablo
  * tries again. The caller hears from Hablo again when it is done.
+ *
+ * `callHablo`: Hablo's number, when a reply cannot reach it. Texts to other countries may arrive from a
+ * carrier's short code (Mexico: 76400), so the caller is told to call instead of reply (ADR 0026).
  */
-export function retrySms(language: LanguageCode, report: MissionReport, when: string): string {
+export function retrySms(
+  language: LanguageCode,
+  report: MissionReport,
+  when: string,
+  callHablo?: string,
+): string {
   const why = failureWords(language, report.failure);
+  const call = callHablo === undefined ? undefined : displayPhone(callHablo);
   switch (language) {
     case 'en-US':
-      return `Hablo: I couldn't reach ${report.targetName} yet (${why}). I'll try again ${when} and call you back with the result. Reply CANCEL CALL, or a new time like "tomorrow 7".`;
+      return `Hablo: I couldn't reach ${report.targetName} yet (${why}). I'll try again ${when} and call you back with the result. ${call === undefined ? 'Reply CANCEL CALL, or a new time like "tomorrow 7".' : `To cancel or change the time, call me at ${call}.`}`;
     case 'es-MX':
-      return `Hablo: todavía no pude hablar con ${report.targetName} (${why}). Lo vuelvo a intentar el ${when} y te llamo con el resultado. Responde CANCELAR o una nueva hora, como «mañana 7».`;
+      return `Hablo: todavía no pude hablar con ${report.targetName} (${why}). Lo vuelvo a intentar el ${when} y te llamo con el resultado. ${call === undefined ? 'Responde CANCELAR o una nueva hora, como «mañana 7».' : `Para cancelarla o cambiar la hora, llámame al ${call}.`}`;
     case 'pt-BR':
-      return `Hablo: ainda não consegui falar com ${report.targetName} (${why}). Tento de novo ${when} e te ligo com o resultado. Responda CANCELAR ou um novo horário, como «amanhã 7».`;
+      return `Hablo: ainda não consegui falar com ${report.targetName} (${why}). Tento de novo ${when} e te ligo com o resultado. ${call === undefined ? 'Responda CANCELAR ou um novo horário, como «amanhã 7».' : `Para cancelar ou mudar o horário, me ligue no ${call}.`}`;
     case 'fr-FR':
-      return `Hablo : je n'ai pas encore pu joindre ${report.targetName} (${why}). Je réessaie ${when} et je vous rappelle avec le résultat. Répondez ANNULER ou une nouvelle heure, comme « demain 7 ».`;
+      return `Hablo : je n'ai pas encore pu joindre ${report.targetName} (${why}). Je réessaie ${when} et je vous rappelle avec le résultat. ${call === undefined ? 'Répondez ANNULER ou une nouvelle heure, comme « demain 7 ».' : `Pour annuler ou changer l'heure, appelez-moi au ${call}.`}`;
   }
+}
+
+/** +19789515418 → +1 978 951 5418; other numbers as they are. */
+export function displayPhone(phone: string): string {
+  const us = /^\+1(\d{3})(\d{3})(\d{4})$/u.exec(phone);
+  return us === null ? phone : `+1 ${us[1]} ${us[2]} ${us[3]}`;
 }
 
 /**

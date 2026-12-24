@@ -253,7 +253,7 @@ export class CallDesk {
           await missions.save(failMission(mission, reason, clock.now()));
         else await this.deps.dispatcher.tryFailed(mission.id, reason);
       }
-      if (call.leg === 'consult') await this.deps.broker?.unreachable(mission.id);
+      if (call.leg === 'consult') await this.deps.broker?.unreachable(mission.id, call.callSid);
       return { kind: 'hangup' };
     }
     const language = call.leg === 'mission' ? mission.targetLanguage : mission.requesterLanguage;
@@ -329,7 +329,7 @@ export class CallDesk {
         await this.deps.dispatcher?.notify(purpose.missionId);
         return null;
       case 'consult':
-        await this.deps.broker?.unreachable(purpose.missionId);
+        await this.deps.broker?.unreachable(purpose.missionId, callSid);
         return null;
       case 'callback':
       case 'receptionist':

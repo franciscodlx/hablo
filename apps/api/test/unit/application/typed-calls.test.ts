@@ -188,3 +188,43 @@ describe('calls by typing stay on the simulated network (ADR 0025)', () => {
     expect(demoConfig.textRetry).toMatchObject({ afterSeconds: 30, busySeconds: 15, maxAttempts: 3 });
   });
 });
+
+describe('retry texts with real SMS (ADR 0026)', () => {
+  it('asks callers outside Hablo’s country to call, since their replies cannot reach it', async () => {
+    const at = now.getTime();
+    const clock: Clock = { now: () => new Date(at), monotonicMs: () => at };
+    const sent: { to: string; body: string }[] = [];
+    const missions = new MemoryMissions();
+    const dispatcher = new MissionDispatcher({
+      missions,
+      caller: new FakeCaller(),
+      messenger: {
+        sendSms: (message) => {
+          sent.push({ to: message.to, body: message.body });
+          return Promise.resolve();
+        },
+      },
+      clock,
+      logger: silentLogger,
+      settings: {
+        rules: demo,
+        retry: { maxAttempts: 3, afterSeconds: 1800, busySeconds: 600, horizonHours: 72 },
+        textRepliesFrom: '+1',
+        from: '+19789515418',
+        answerUrl: (id, leg) => `https://h/outbound?mission=${id}&leg=${leg}`,
+        statusCallbackUrl: (id, leg) => `https://h/status?mission=${id}&leg=${leg}`,
+        ringTimeoutSeconds: 20,
+        timeLimitSeconds: 300,
+        machineDetection: true,
+      },
+    });
+    await missions.save(mission(PHONE, '+14155550134', 'ms_mx'));
+    await missions.save(mission('+14155550111', '+14155550134', 'ms_us'));
+    await dispatcher.afterIntake('CAms_mx');
+    await dispatcher.afterIntake('CAms_us');
+    await dispatcher.onCallStatus('ms_mx', 'mission', 'busy', 'CAout1');
+    await dispatcher.onCallStatus('ms_us', 'mission', 'busy', 'CAout2');
+    expect(sent.find((sms) => sms.to === PHONE)?.body).toContain('llámame al +1 978 951 5418');
+    expect(sent.find((sms) => sms.to === '+14155550111')?.body).toContain('Responde CANCELAR');
+  });
+});

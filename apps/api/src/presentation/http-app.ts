@@ -168,7 +168,8 @@ export function createHttpApp(deps: HttpDependencies): Express {
     const { missionId, leg } = outboundQuery(req.query);
     const status = params['CallStatus'] ?? '';
     if (missionId !== '' && leg !== null) {
-      if (leg === 'consult' && FINAL_STATUSES.has(status)) await deps.broker.unreachable(missionId);
+      if (leg === 'consult' && FINAL_STATUSES.has(status))
+        await deps.broker.unreachable(missionId, params['CallSid']);
       else await deps.dispatcher.onCallStatus(missionId, leg, status, params['CallSid']);
     }
     res.status(204).end();
