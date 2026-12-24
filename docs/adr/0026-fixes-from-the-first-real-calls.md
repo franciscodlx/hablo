@@ -31,6 +31,14 @@ simulated network could not:
 8. **The result callback reached a voicemail** and Hablo talked to the greeting ("Sorry, I didn't catch
    that"), once detection was off for that leg.
 
+9. **A misheard word switched the caller's language.** "Sí, por favor" came back from speech recognition as
+   "2 for 4" tagged English. The session followed it, so the mission, the consult, the callback and the SMS
+   went out in English to a Spanish speaker.
+10. **Hablo narrated itself and left too early.** On the clinic leg Muse spoke lines like "Acknowledging and
+    letting them continue" and "still waiting — standby". It said goodbye before the booking was
+    confirmed, and when the clinic then asked for a date of birth, it ended with `needs_caller` instead of
+    asking again.
+
 ## Decision
 
 1. **No answering-machine detection toward the demo receptionist.** The dispatcher asks for it only when
@@ -54,6 +62,13 @@ simulated network could not:
    side needs the caller (`needs_caller`), the result SMS ends with "To decide, call me at …".
 7. **The demo clinic speaks only English**, as a US clinic would, and the intake takes the language there
    from the number's country unless the caller says otherwise, never from the caller's own language.
+
+8. **Language follows real sentences.** After the caller's first words, the session switches to a
+   detected language only for an utterance of at least four words. Asking for another language still
+   works: by saying so in a sentence, or through `set_language`.
+9. **The mission prompt is explicit.** Every word written is spoken, so no narration and no words with
+   `press_keys`/`wait_silently`. No goodbye while the goal is open. A second `ask_caller` is allowed and
+   expected (a date of birth after the time).
 
 ## Consequences
 

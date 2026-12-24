@@ -63,6 +63,13 @@ const DEFAULT_MAX_TOOL_ROUNDS = 4;
 const SPOKEN_CHARS_PER_SECOND = 14;
 const MAX_GOODBYE_WAIT_MS = 6000;
 
+/** Words a caller's sentence needs before Hablo follows its detected language (after the first one). */
+const MIN_WORDS_TO_SWITCH = 4;
+
+function countWords(text: string): number {
+  return text.split(/\s+/u).filter((word) => /\p{L}/u.test(word)).length;
+}
+
 /** Model failures in a row before Hablo stops apologizing and hangs up. */
 const MAX_MODEL_FAILURES = 2;
 
@@ -152,7 +159,11 @@ export class CallSession {
     const words = text.trim();
     if (words === '') return;
     const detected = detectedLanguage === undefined ? null : matchLanguage(detectedLanguage);
-    if (detected !== null) this.language = detected;
+    // Follow the language the caller speaks, but not on a few misheard words ("2 for 4" for "Sí, por
+    // favor" flipped a Spanish call to English, ADR 0026): only on a real sentence, or on their first words
+    // (the opening language is only a guess from their number).
+    if (detected !== null && (this.callerTurns === 0 || countWords(words) >= MIN_WORDS_TO_SWITCH))
+      this.language = detected;
     if (!isNote) this.callerTurns += 1;
     this.transcript.addUser(words);
     this.options.onLine?.(isNote ? 'note' : 'caller', isNote ? words.slice(1, -1) : words);

@@ -69,6 +69,16 @@ describe('CallSession', () => {
     expect(channel.spoken[0]?.language).toBe('es-MX');
   });
 
+  it('does not flip the language on a few misheard words, only on a real sentence (ADR 0026)', async () => {
+    const model = new ScriptedModel([[text('Claro.')], [text('¿Hago la llamada?')], [text('Sure.')]]);
+    const { call } = session(model, [], 'es-MX');
+    await call.onCallerSpeech('Llama a la clínica Sunrise, por favor', 'es-MX');
+    await call.onCallerSpeech('2 for 4.', 'en-US'); // "Sí, por favor", misheard
+    expect(call.currentLanguage).toBe('es-MX');
+    await call.onCallerSpeech('Actually, can we continue in English please', 'en-US');
+    expect(call.currentLanguage).toBe('en-US');
+  });
+
   it('ignores empty utterances and unknown languages', async () => {
     const model = new ScriptedModel([[text('Okay.')]]);
     const { call, channel } = session(model);

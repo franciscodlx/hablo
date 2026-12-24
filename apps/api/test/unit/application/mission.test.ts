@@ -196,6 +196,10 @@ describe('prompts', () => {
     expect(prompt).toContain('- Do not pay anything');
     expect(prompt).toContain('Speak English');
     expect(prompt).toContain('report_outcome');
+    // From the first real calls (ADR 0026): no narration, no early goodbye, a second question allowed.
+    expect(prompt).toContain('Never narrate what you do or think');
+    expect(prompt).toContain('Do not say goodbye while the goal is still open');
+    expect(prompt).toContain('you may ask twice per call');
   });
 
   it('falls back to safe defaults without a name, facts or limits', () => {
