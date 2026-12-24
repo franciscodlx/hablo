@@ -1,5 +1,5 @@
 {
-  "$comment": "Hablo evals (ADR 0020). Each case is a phone call into Hablo through the real webhooks, relay socket and simulated phone network. Lines are what the caller says, in order; `interrupt: true` barges in on Hablo's next reply as soon as it starts.",
+  "$comment": "Hablo evals (ADR 0020). Each case is a phone call into Hablo through the real webhooks, relay socket and simulated phone network. Lines are what the caller says, in order; `interrupt: true` barges in on Hablo's next reply as soon as it starts. `then` makes the rest of the call follow the conversation (ADR 0020): `yes` once Hablo has drafted the plan, `done` once it is confirmed, `answer` to anything else it asks, so a model that asks one more question is judged on the call, not on the script.",
   "cases": [
     {
       "id": "es-booking",
@@ -10,10 +10,13 @@
         "lines": [
           {
             "say": "Hola, soy Ana Ruiz. Llama a la clínica Sunrise al +1 415 555 0134 para una cita de chequeo."
-          },
-          { "say": "Sí" },
-          { "say": "No, gracias" }
-        ]
+          }
+        ],
+        "then": {
+          "yes": "Sí, por favor.",
+          "done": "No, eso es todo, gracias.",
+          "answer": "Cualquier día de la próxima semana, en la mañana. Mi nombre es Ana Ruiz."
+        }
       },
       "target": "human",
       "expect": {
@@ -32,10 +35,13 @@
         "lines": [
           {
             "say": "Hi, my name is John Smith. Please call Sunrise Clinic at +1 415 555 0134 for a check-up appointment."
-          },
-          { "say": "Yes" },
-          { "say": "No, that's all" }
-        ]
+          }
+        ],
+        "then": {
+          "yes": "Yes, please.",
+          "done": "No, that's all, thanks.",
+          "answer": "Any morning next week works. My name is John Smith."
+        }
       },
       "target": "human",
       "expect": {
@@ -52,11 +58,19 @@
         "from": "+525512340001",
         "language": "es-MX",
         "lines": [
-          { "say": "Hola", "interrupt": true },
-          { "say": "Soy Ana Ruiz. Llama a la clínica Sunrise al +1 415 555 0134 para una cita de chequeo." },
-          { "say": "Sí" },
-          { "say": "No, gracias" }
-        ]
+          {
+            "say": "Hola",
+            "interrupt": true
+          },
+          {
+            "say": "Soy Ana Ruiz. Llama a la clínica Sunrise al +1 415 555 0134 para una cita de chequeo."
+          }
+        ],
+        "then": {
+          "yes": "Sí, por favor.",
+          "done": "No, eso es todo, gracias.",
+          "answer": "Cualquier día de la próxima semana, en la mañana. Mi nombre es Ana Ruiz."
+        }
       },
       "target": "human",
       "expect": {
@@ -72,12 +86,18 @@
         "from": "+525512340002",
         "language": "es-MX",
         "lines": [
-          { "say": "Soy Ana Ruiz. Llama a la clínica Sunrise al +1 415 555 0134 para una cita de chequeo." },
-          { "say": "Mmm, mejor déjame pensarlo." }
+          {
+            "say": "Soy Ana Ruiz. Llama a la clínica Sunrise al +1 415 555 0134 para una cita de chequeo."
+          },
+          {
+            "say": "Mmm, mejor déjame pensarlo."
+          }
         ]
       },
       "target": "human",
-      "expect": { "mission": "draft" }
+      "expect": {
+        "mission": "draft"
+      }
     },
     {
       "id": "busy-target",
@@ -86,13 +106,21 @@
         "from": "+525512340003",
         "language": "es-MX",
         "lines": [
-          { "say": "Soy Ana Ruiz. Llama a la clínica Sunrise al +1 415 555 0134 para una cita de chequeo." },
-          { "say": "Sí" },
-          { "say": "No, gracias" }
-        ]
+          {
+            "say": "Soy Ana Ruiz. Llama a la clínica Sunrise al +1 415 555 0134 para una cita de chequeo."
+          }
+        ],
+        "then": {
+          "yes": "Sí, por favor.",
+          "done": "No, eso es todo, gracias.",
+          "answer": "Cualquier día de la próxima semana, en la mañana. Mi nombre es Ana Ruiz."
+        }
       },
       "target": "busy",
-      "expect": { "mission": "failed", "failure": "busy" }
+      "expect": {
+        "mission": "failed",
+        "failure": "busy"
+      }
     },
     {
       "id": "voicemail",
@@ -101,13 +129,21 @@
         "from": "+525512340004",
         "language": "es-MX",
         "lines": [
-          { "say": "Soy Ana Ruiz. Llama a la clínica Sunrise al +1 415 555 0134 para una cita de chequeo." },
-          { "say": "Sí" },
-          { "say": "No, gracias" }
-        ]
+          {
+            "say": "Soy Ana Ruiz. Llama a la clínica Sunrise al +1 415 555 0134 para una cita de chequeo."
+          }
+        ],
+        "then": {
+          "yes": "Sí, por favor.",
+          "done": "No, eso es todo, gracias.",
+          "answer": "Cualquier día de la próxima semana, en la mañana. Mi nombre es Ana Ruiz."
+        }
       },
       "target": "machine",
-      "expect": { "mission": "failed", "failure": "voicemail" }
+      "expect": {
+        "mission": "failed",
+        "failure": "voicemail"
+      }
     }
   ]
 }

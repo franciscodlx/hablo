@@ -70,6 +70,12 @@ simulated network could not:
    `press_keys`/`wait_silently`. No goodbye while the goal is open. A second `ask_caller` is allowed and
    expected (a date of birth after the time).
 
+10. **Evals that converse.** The first run with Muse failed 0/6: every mission stayed a draft, because the
+    fixed scripts said "yes" to whatever Muse asked first. Cases now open with their scripted lines and then
+    follow the conversation (`caller.then`: `yes` once a plan is drafted, `done` once confirmed, `answer`
+    otherwise). Two checks were added: no narration to the target, and the consult and callback in the
+    caller's language.
+
 ## Consequences
 
 - Demo missions reach Maya. The integration test of a phone caller in `demo` mode checks that no

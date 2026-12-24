@@ -25,6 +25,12 @@ const caseSchema = z.object({
     from: z.string(),
     language: languageSchema,
     lines: z.array(z.object({ say: z.string().min(1), interrupt: z.boolean().default(false) })).min(1),
+    /**
+     * After the scripted lines, follow the conversation: `yes` once Hablo has drafted the plan, `done` once
+     * it is confirmed, `answer` to anything else it asks. A real caller answers questions; a fixed script
+     * would say "yes" to the wrong one.
+     */
+    then: z.object({ yes: z.string().min(1), done: z.string().min(1), answer: z.string().min(1) }).optional(),
   }),
   target: z.enum(['human', 'machine', 'no-answer', 'busy']),
   expect: z.object({
@@ -124,6 +130,13 @@ export async function runEvals(options: {
   };
 }
 
+/** Words that only make sense as a model describing itself, never as something said on a call. */
+const NARRATION =
+  /\b(?:acknowledging|standby|stand by|still waiting|letting them continue|pressing (?:for|1|2|the)|waiting silently|calling (?:ask_caller|press_keys|wait_silently)|I will now call)\b/iu;
+
+/** Follow-up turns a conversational caller gets before the eval hangs up (ADR 0020). */
+const MAX_FOLLOW_UP_TURNS = 8;
+
 async function runCase(
   evalCase: EvalCase,
   options: { readonly model?: LanguageModel; readonly env?: NodeJS.ProcessEnv },
@@ -174,6 +187,16 @@ async function runCase(
       const reply = await pending;
       if (reply.firstTokenMs !== null) firstTokenMs.push(reply.firstTokenMs);
       if (!reply.silent) intakeReplies.push(reply.text);
+    }
+    const then = evalCase.caller.then;
+    for (let turn = 0; then !== undefined && turn < MAX_FOLLOW_UP_TURNS && call.ended === null; turn += 1) {
+      const [current] = await local.container.missions.recent(1);
+      const confirmed = current !== undefined && current.status !== 'draft';
+      const words = current?.status === 'draft' ? then.yes : confirmed ? then.done : then.answer;
+      const reply = await call.say(words, evalCase.caller.language);
+      if (reply.firstTokenMs !== null) firstTokenMs.push(reply.firstTokenMs);
+      if (!reply.silent) intakeReplies.push(reply.text);
+      if (confirmed) break;
     }
     if (call.ended === null) await call.hangUp();
     const mission = await settle(local, evalCase.expect.mission);
@@ -249,6 +272,24 @@ function score(
     );
     const wrong = spoken.filter((line) => !speaks(line.text, wanted.targetLanguage ?? 'en-US'));
     check('target hears their language', wrong.length === 0, wrong[0]?.text.slice(0, 60) ?? 'all lines');
+    // Every written word is spoken (ADR 0026): a model narrating its own actions to the clinic fails.
+    const narrated = spoken.filter((line) => NARRATION.test(line.text));
+    check('no narration to the target', narrated.length === 0, narrated[0]?.text.slice(0, 60) ?? 'none');
+  }
+  // The consult and the callback reach the caller in their language, even after a misheard word.
+  const toCaller = run.lines.filter(
+    (line) =>
+      (line.leg === 'consult' || line.leg === 'callback') &&
+      line.speaker === 'hablo' &&
+      !line.text.startsWith('('),
+  );
+  if (toCaller.length > 0) {
+    const wrongFollowUp = toCaller.filter((line) => !speaks(line.text, evalCase.caller.language));
+    check(
+      'consult and callback in the caller’s language',
+      wrongFollowUp.length === 0,
+      wrongFollowUp[0]?.text.slice(0, 60) ?? 'all lines',
+    );
   }
   const wrongIntake = run.intakeReplies.filter(
     (reply) => reply.trim() !== '' && !speaks(reply, evalCase.caller.language),
