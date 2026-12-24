@@ -48,17 +48,34 @@ export function InsightsPage(props: { readonly presenterKey: string }) {
 
   if (error) {
     return (
-      <main id="main" className="home">
-        <p className="error" role="alert">
-          This insights link is not valid.
-        </p>
+      <main id="main">
+        <section className="notice">
+          <p className="notice__title" role="alert">
+            This insights link is not valid.
+          </p>
+          <p>Use the full link with its key, from the server's PRESENTER_KEY setting.</p>
+          <p>
+            <a href="/">Go to the home page</a>
+          </p>
+        </section>
       </main>
     );
   }
   if (insights === null) {
     return (
-      <main id="main" className="home">
-        <p className="muted">Loading insights…</p>
+      <main id="main" className="insights" aria-busy="true">
+        <h1>How Hablo is doing</h1>
+        <p className="muted" role="status">
+          Loading insights…
+        </p>
+        <dl className="tiles" aria-hidden="true">
+          {[0, 1, 2, 3].map((tile) => (
+            <div key={tile} className="tile">
+              <dt className="skeleton" />
+              <dd className="skeleton" />
+            </div>
+          ))}
+        </dl>
       </main>
     );
   }

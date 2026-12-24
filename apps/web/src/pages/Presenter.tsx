@@ -32,18 +32,26 @@ export function Presenter(props: { readonly presenterKey: string; readonly langu
 
   if (error) {
     return (
-      <main id="main" className="home">
-        <p className="error" role="alert">
-          This presenter link is not valid.
-        </p>
+      <main id="main">
+        <section className="notice">
+          <p className="notice__title" role="alert">
+            This presenter link is not valid.
+          </p>
+          <p>Use the full link with its key, from the server's PRESENTER_KEY setting.</p>
+          <p>
+            <a href="/">Go to the home page</a>
+          </p>
+        </section>
       </main>
     );
   }
   if (current === null) {
     return (
-      <main id="main" className="home">
-        <h1>Waiting for a call…</h1>
-        <p className="muted">Call Hablo; the conversation appears here live.</p>
+      <main id="main">
+        <section className="notice notice--waiting">
+          <h1>Waiting for a call…</h1>
+          <p>Call Hablo: the conversation appears here live, with its captions.</p>
+        </section>
       </main>
     );
   }
@@ -54,6 +62,7 @@ export function Presenter(props: { readonly presenterKey: string; readonly langu
       liveKey={current.liveKey}
       language={props.language}
       clientId={null}
+      captions
     />
   );
 }

@@ -1,11 +1,14 @@
+import { Icon, type IconName } from './Icon';
 import { LANGUAGE_LABELS } from '../lib/languages';
 import { type MissionView, nextTryText, type Sms, statusText } from '../lib/live';
 
-const OUTCOME: Readonly<Record<NonNullable<MissionView['outcome']>['status'], string>> = {
-  achieved: '✅ Achieved',
-  partial: '🟡 Partly done',
-  not_achieved: '❌ Not possible',
-  needs_caller: '🙋 They need you',
+const OUTCOME: Readonly<
+  Record<NonNullable<MissionView['outcome']>['status'], { readonly text: string; readonly icon: IconName }>
+> = {
+  achieved: { text: 'Achieved', icon: 'check' },
+  partial: { text: 'Partly done', icon: 'half' },
+  not_achieved: { text: 'Not possible', icon: 'cross' },
+  needs_caller: { text: 'They need you', icon: 'hand' },
 };
 
 /** Why a call is waiting or failed, in words (ADR 0021, 0022). */
@@ -69,8 +72,11 @@ export function MissionCard(props: { readonly mission: MissionView | null; reado
         </>
       )}
       {mission.outcome !== null && (
-        <div className="outcome">
-          <h3>{OUTCOME[mission.outcome.status]}</h3>
+        <div className={`outcome outcome--${mission.outcome.status}`}>
+          <h3>
+            <Icon name={OUTCOME[mission.outcome.status].icon} />
+            {OUTCOME[mission.outcome.status].text}
+          </h3>
           <p lang={mission.requesterLanguage}>{mission.outcome.callerSummary}</p>
           {mission.outcome.details.length > 0 && (
             <ul className="chips" aria-label="Details">
@@ -93,7 +99,7 @@ export function MissionCard(props: { readonly mission: MissionView | null; reado
           className={sms.fromCaller ? 'sms sms--in' : 'sms'}
           lang={mission.requesterLanguage}
         >
-          <span aria-hidden="true">{sms.fromCaller ? '↩️ ' : '💬 '}</span>
+          <Icon name={sms.fromCaller ? 'reply' : 'message'} />
           <span className="visually-hidden">
             {sms.fromCaller ? 'Text message you sent: ' : 'Text message sent: '}
           </span>

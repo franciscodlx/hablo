@@ -294,7 +294,8 @@ deploy/                compose (hardened app + tunnel connector), deploy, contai
     ([ADR 0025](docs/adr/0025-typed-calls-next-to-real-calls.md)). Plus fixes from the first real calls: answering-machine
     detection only toward real targets, a goodbye hangs up, a failing model ends the call politely, each
     consult question tied to its own call, texts that say how to answer from any country, results left on voicemail, an English-only demo clinic. And `RECORD_CALLS` for filming the video
-    ([ADR 0027](docs/adr/0027-recording-calls-for-the-demo-video.md)) ([ADR 0026](docs/adr/0026-fixes-from-the-first-real-calls.md)).
+    ([ADR 0027](docs/adr/0027-recording-calls-for-the-demo-video.md)). And a visual system: tokens, Atkinson Hyperlegible, a switchboard for the lines, live captions for the presenter view
+    ([ADR 0028](docs/adr/0028-visual-system.md)) ([ADR 0026](docs/adr/0026-fixes-from-the-first-real-calls.md)).
 
 ## License
 

@@ -12,6 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@fontsource/atkinson-hyperlegible": "5.3.1",
     "@twilio/voice-sdk": "2.19.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"

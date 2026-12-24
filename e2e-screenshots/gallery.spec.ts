@@ -38,7 +38,7 @@ test('gallery: home, a mission by typing, the consult, the result, insights', as
   await shot(page, '2-consult');
   await say(page, 'Nací el 1 de febrero de 1960.');
 
-  await expect(page.getByRole('heading', { name: '✅ Achieved' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('heading', { name: 'Achieved' })).toBeVisible({ timeout: 30_000 });
   await expect(yourLine(page)).toContainText('te llamo con el resultado');
   await say(page, 'Perfecto, gracias. Adiós.');
   await expect(page.getByRole('status').filter({ hasText: 'Done' })).toBeVisible();

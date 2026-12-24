@@ -35,7 +35,7 @@ test('a whole mission by typing: menu, consult, booking, callback (ADR 0015)', a
 
   // Hablo calls the clinic on line 2: phone menu, then Maya.
   await expect(habloLine(page)).toContainText('For appointments, press 1');
-  await expect(habloLine(page)).toContainText('🔢 1');
+  await expect(page.locator('.line-panel--hablo .line--keys')).toContainText('1');
   await expect(habloLine(page)).toContainText('an AI assistant calling on behalf of Ana Ruiz');
 
   // The clinic needs the date of birth: Hablo calls this page.
@@ -46,7 +46,7 @@ test('a whole mission by typing: menu, consult, booking, callback (ADR 0015)', a
   await expect(habloLine(page)).toContainText('The date of birth is February 1, 1960');
 
   // The result: the mission card and the callback.
-  await expect(page.getByRole('heading', { name: '✅ Achieved' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('heading', { name: 'Achieved' })).toBeVisible({ timeout: 30_000 });
   await expect(yourLine(page)).toContainText('te llamo con el resultado');
   await say(page, 'Perfecto, gracias. Adiós.');
   await expect(page.getByRole('status').filter({ hasText: 'Done' })).toBeVisible();
@@ -90,7 +90,7 @@ test('the clinic is busy: Hablo says when it tries again, then gets through (ADR
   });
   await expect(yourLine(page)).toContainText('¿Cuál es tu fecha de nacimiento?', { timeout: 30_000 });
   await say(page, 'Nací el 1 de febrero de 1960.');
-  await expect(page.getByRole('heading', { name: '✅ Achieved' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('heading', { name: 'Achieved' })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole('definition').filter({ hasText: /^2$/u })).toBeVisible();
 });
 

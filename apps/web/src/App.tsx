@@ -2,6 +2,7 @@ import type { Call } from '@twilio/voice-sdk';
 import { useEffect, useRef, useState } from 'react';
 
 import { api, type ServerConfig } from './api';
+import { Icon } from './components/Icon';
 import { type LanguageCode } from './lib/live';
 import { navigate, textClients, useLocation } from './lib/router';
 import { startVoiceCall, type VoiceSession, waitForConversation } from './lib/voice';
@@ -52,7 +53,10 @@ export function App() {
       <div className="voice-bar" role="region" aria-label="Voice call controls">
         {incoming !== null ? (
           <>
-            <p role="alert">📞 Hablo is calling you.</p>
+            <p role="alert">
+              <Icon name="phoneIncoming" />
+              Hablo is calling you.
+            </p>
             <button
               type="button"
               className="button button--primary"
@@ -77,7 +81,10 @@ export function App() {
           </>
         ) : (
           <>
-            <p>🎙️ Voice call</p>
+            <p>
+              <Icon name="mic" />
+              Voice call
+            </p>
             <button
               type="button"
               className="button"
@@ -148,7 +155,7 @@ export function App() {
   }
 
   return (
-    <>
+    <div className={url.pathname === '/present' ? 'stage' : undefined}>
       <a className="skip-link" href="#main">
         Skip to content
       </a>
@@ -162,8 +169,8 @@ export function App() {
           }}
         >
           <span className="brand__mark" aria-hidden="true">
-            ☎
-          </span>{' '}
+            <Icon name="phone" />
+          </span>
           Hablo
         </a>
         <span className="site-header__tag">Twilio ConversationRelay · Meta Muse</span>
@@ -175,6 +182,6 @@ export function App() {
           without your yes.
         </p>
       </footer>
-    </>
+    </div>
   );
 }

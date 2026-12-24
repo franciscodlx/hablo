@@ -1,6 +1,7 @@
 import { type SyntheticEvent, useId, useState } from 'react';
 
 import { ApiError, api, type ServerConfig } from '../api';
+import { Icon } from '../components/Icon';
 import { LANGUAGE_LABELS } from '../lib/languages';
 import { type LanguageCode } from '../lib/live';
 
@@ -105,7 +106,7 @@ export function Home(props: {
               onClick={() => void begin('voice')}
             >
               <span className="option__icon" aria-hidden="true">
-                🎙️
+                <Icon name="mic" />
               </span>
               <span className="option__title">Call from this browser</span>
               <span className="option__text">A real call with your microphone. Free for you.</span>
@@ -119,7 +120,7 @@ export function Home(props: {
               onClick={() => void begin('text')}
             >
               <span className="option__icon" aria-hidden="true">
-                ⌨️
+                <Icon name="keyboard" />
               </span>
               <span className="option__title">Call by typing</span>
               <span className="option__text">

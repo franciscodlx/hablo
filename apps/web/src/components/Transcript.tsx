@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 
+import { Icon } from './Icon';
 import { type LanguageCode, LEG_TITLES, type LineEvent, type MissionView, legLanguage } from '../lib/live';
 
 const SPEAKER: Readonly<Record<LineEvent['speaker'], string>> = {
@@ -40,7 +41,8 @@ export function Transcript(props: {
               {heading !== null && <p className="line__leg">{heading}</p>}
               <p className="line__who">{who}</p>
               <p className="line__text" lang={legLanguage(line.leg, props.mission, props.fallbackLanguage)}>
-                {line.speaker === 'keys' ? `🔢 ${line.text}` : line.text}
+                {line.speaker === 'keys' && <Icon name="keys" />}
+                {line.text}
               </p>
             </li>
           );
