@@ -11,11 +11,13 @@ import {
   outboundOpening,
   pendingGreeting,
   phrasesFor,
+  voicemailResult,
   welcomeBack,
   whenWords,
 } from '../domain/phrases.js';
 import { type CallerProfile, callerIsVerified, canManagePending, isStale } from '../domain/caller-memory.js';
 import { chosenTimeZone, localClockText } from '../domain/chosen-time.js';
+import { isTextClient } from '../domain/phone.js';
 import { CallSession, type CallSessionOptions, type TurnSample } from './call-session.js';
 import { type ConsultBroker, relayAnswerTool } from './consult-broker.js';
 import { callbackPrompt, consultPrompt, simulatedCallerPrompt } from './follow-up-prompts.js';
@@ -26,6 +28,7 @@ import { missionPrompt } from './mission-prompt.js';
 import {
   type CallChannel,
   type CallerMemory,
+  type CallRecorder,
   type Clock,
   type IdGenerator,
   type LanguageModel,
@@ -60,6 +63,8 @@ export interface CallDeskDependencies {
   readonly onTurn?: (sample: TurnSample) => void;
   readonly onInterrupt?: () => void;
   readonly wait?: (ms: number) => Promise<void>;
+  /** `RECORD_CALLS` (ADR 0027): records every real leg except the demo receptionist's side. */
+  readonly recorder?: CallRecorder;
 }
 
 export interface IncomingCall {
@@ -84,6 +89,8 @@ export type AnswerPlan =
       readonly greeting: string | null;
     }
   | { readonly kind: 'busy'; readonly language: LanguageCode; readonly message: string }
+  /** Leave a message after the beep, then hang up (a result callback that reached voicemail, ADR 0026). */
+  | { readonly kind: 'message'; readonly language: LanguageCode; readonly message: string }
   | { readonly kind: 'hangup' };
 
 export interface RelaySetup {
@@ -241,6 +248,15 @@ export class CallDesk {
       return { kind: 'hangup' };
     }
     const machine = call.answeredBy !== undefined && MACHINE.test(call.answeredBy);
+    // The result reached the caller's voicemail after its greeting: leave it as a message (ADR 0026).
+    if (call.leg === 'callback' && call.answeredBy?.startsWith('machine_end') === true) {
+      logger.info({ missionId: mission.id, answeredBy: call.answeredBy }, 'result left on voicemail');
+      return {
+        kind: 'message',
+        language: mission.requesterLanguage,
+        message: voicemailResult(mission.requesterLanguage, mission),
+      };
+    }
     if (machine || this.atCapacity(call.callSid)) {
       logger.info(
         { missionId: mission.id, leg: call.leg, answeredBy: call.answeredBy },
@@ -280,7 +296,23 @@ export class CallDesk {
     const session = this.session(setup.callSid, profile, channel);
     if (purpose.kind === 'mission') this.deps.broker?.attach(purpose.missionId, session);
     this.publishCall(setup.callSid, profile.conversationId, profile.leg, 'started');
+    this.record(setup.callSid, profile);
     return { ok: true, session, purpose };
+  }
+
+  /**
+   * Records a real call leg (ADR 0027). The receptionist's side is the mission leg's other end, already in
+   * its two channels; calls by typing never reach Twilio. A failure never touches the call.
+   */
+  private record(callSid: string, profile: Profile): void {
+    const recorder = this.deps.recorder;
+    if (recorder === undefined || profile.leg === null || isTextClient(profile.callerPhone)) return;
+    recorder.start(callSid).catch((error: unknown) => {
+      this.deps.logger.warn(
+        { callSid, err: error instanceof Error ? error.message : String(error) },
+        'recording not started',
+      );
+    });
   }
 
   /**

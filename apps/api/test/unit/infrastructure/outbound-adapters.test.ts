@@ -12,6 +12,7 @@ import { confirmMission, draftMission, recordOutcome, startCalling } from '../..
 import { RuleLanguageModel } from '../../../src/infrastructure/llm/rule-language-model.js';
 import { SqliteMissionRepository } from '../../../src/infrastructure/persistence/sqlite-mission-repository.js';
 import { TwilioMessenger } from '../../../src/infrastructure/twilio/twilio-messenger.js';
+import { TwilioCallRecorder } from '../../../src/infrastructure/twilio/twilio-call-recorder.js';
 import { TwilioApiError, TwilioRestCaller } from '../../../src/infrastructure/twilio/twilio-rest-caller.js';
 
 const now = new Date('2026-12-10T18:00:00Z');
@@ -74,6 +75,37 @@ describe('TwilioRestCaller', () => {
       TimeLimit: '600',
       MachineDetection: 'Enable',
     });
+  });
+
+  it('waits for the end of a voicemail greeting when a message is to be left (ADR 0026)', async () => {
+    let body = '';
+    const fakeFetch = ((_url: string, init: RequestInit) => {
+      body = init.body as string;
+      return Promise.resolve(Response.json({ sid: 'CA9' }, { status: 201 }));
+    }) as unknown as typeof fetch;
+    const caller = new TwilioRestCaller({ accountSid: 'AC1', authToken: 's' }, fakeFetch);
+    await caller.placeCall({ ...request, leg: 'callback', leaveMessage: true });
+    expect(new URLSearchParams(body).get('MachineDetection')).toBe('DetectMessageEnd');
+  });
+
+  it('starts a two-channel recording of a call in progress (ADR 0027)', async () => {
+    let sent: { url: string; init: RequestInit } | null = null;
+    const ok = ((url: string, init: RequestInit) => {
+      sent = { url, init };
+      return Promise.resolve(Response.json({ sid: 'RE1' }, { status: 201 }));
+    }) as unknown as typeof fetch;
+    await new TwilioCallRecorder({ accountSid: 'AC1', authToken: 's' }, ok).start('CA42');
+    expect(sent!.url).toBe('https://api.twilio.com/2010-04-01/Accounts/AC1/Calls/CA42/Recordings.json');
+    expect(Object.fromEntries(new URLSearchParams(sent!.init.body as string))).toEqual({
+      RecordingChannels: 'dual',
+      RecordingTrack: 'both',
+    });
+    const refused = new TwilioCallRecorder({ accountSid: 'AC1', authToken: 's' }, () =>
+      Promise.resolve(Response.json({ code: 21220, message: 'Call is not in-progress' }, { status: 400 })),
+    );
+    await expect(refused.start('CA42')).rejects.toThrow(
+      new TwilioApiError(400, 21220, 'Call is not in-progress'),
+    );
   });
 
   it('omits machine detection when off, and surfaces Twilio errors', async () => {

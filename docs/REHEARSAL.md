@@ -27,14 +27,19 @@ This page gets everything ready, rehearses the script, and says what to do when 
 
 ## 2. Settings for the recording day
 
-| Setting                | Value       | Why                                                                                |
-| ---------------------- | ----------- | ---------------------------------------------------------------------------------- |
-| `OUTBOUND_MODE`        | `demo`      | Every mission rings the demo clinic, never a real business.                        |
-| `RETRY_BUSY_SECONDS`   | `30`        | Only if you film a retry: the next try comes on camera.                            |
-| `MAX_CONCURRENT_CALLS` | `5` or more | The consult scene has three calls at once.                                         |
-| `MEMORY_ENABLED`       | `true`      | The "welcome back" scene. Call once before, from the same phone, to be remembered. |
+| Setting                | Value       | Why                                                                                     |
+| ---------------------- | ----------- | --------------------------------------------------------------------------------------- |
+| `OUTBOUND_MODE`        | `demo`      | Every mission rings the demo clinic, never a real business.                             |
+| `RETRY_BUSY_SECONDS`   | `30`        | Only if you film a retry: the next try comes on camera.                                 |
+| `MAX_CONCURRENT_CALLS` | `5` or more | The consult scene has three calls at once.                                              |
+| `MEMORY_ENABLED`       | `true`      | The "welcome back" scene. Call once before, from the same phone, to be remembered.      |
+| `RECORD_CALLS`         | `true`      | Clean two-channel audio of every leg, the clinic included (ADR 0027). **Filming only.** |
 
 After changing them: `pnpm deploy:homelab --sync-env`, then `pnpm preflight` again.
+
+**After filming:** `pnpm recordings:fetch --delete` (WAVs + `index.json` in `recordings/`, removed from
+Twilio), then set `RECORD_CALLS=false` and deploy again before anyone else calls. The screen recording
+can be silent: the audio comes from the recordings, lined up by their start times.
 
 ## 3. Dry run (twice, timed)
 

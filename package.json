@@ -27,6 +27,7 @@
     "e2e:demo": "E2E_MODE=demo playwright test",
     "e2e:ui": "playwright test --ui",
     "preflight": "pnpm --filter @hablo/api preflight",
+    "recordings:fetch": "pnpm --filter @hablo/api recordings:fetch",
     "smoke": "pnpm --filter @hablo/api smoke",
     "container:smoke": "deploy/container-smoke.sh",
     "deploy:homelab": "deploy/deploy.sh",

@@ -42,7 +42,8 @@ export class TwilioRestCaller implements OutboundCaller {
       Timeout: String(request.timeoutSeconds),
       TimeLimit: String(request.timeLimitSeconds),
     });
-    if (request.machineDetection) form.set('MachineDetection', 'Enable');
+    if (request.machineDetection)
+      form.set('MachineDetection', request.leaveMessage === true ? 'DetectMessageEnd' : 'Enable');
 
     const response = await this.fetchImpl(`${base}/2010-04-01/Accounts/${accountSid}/Calls.json`, {
       method: 'POST',

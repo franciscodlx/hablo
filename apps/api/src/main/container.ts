@@ -14,6 +14,7 @@ import { SmsReplies } from '../application/sms-replies.js';
 import {
   type LanguageModel,
   type Logger,
+  type CallRecorder,
   type Messenger,
   type MissionRepository,
   type OutboundCaller,
@@ -38,6 +39,7 @@ import {
   type TranscriptLine,
 } from '../infrastructure/simulation/simulated-phone-network.js';
 import { MemoryTicketStore, randomIds, systemClock } from '../infrastructure/system.js';
+import { TwilioCallRecorder } from '../infrastructure/twilio/twilio-call-recorder.js';
 import { TwilioMessenger } from '../infrastructure/twilio/twilio-messenger.js';
 import { TwilioRestCaller } from '../infrastructure/twilio/twilio-rest-caller.js';
 import {
@@ -61,6 +63,7 @@ export interface ContainerOverrides {
   /** Stand-ins for Twilio REST in `demo`/`live` (tests): what would have left the server. */
   readonly twilioCaller?: OutboundCaller;
   readonly twilioMessenger?: Messenger;
+  readonly recorder?: CallRecorder;
 }
 
 export interface Container {
@@ -128,6 +131,20 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
         })
       : new RuleLanguageModel(config.NODE_ENV === 'test' ? 0 : 40));
 
+  // RECORD_CALLS (ADR 0027): real calls only, so only with a Twilio account in demo/live.
+  const recorder =
+    config.RECORD_CALLS &&
+    (config.OUTBOUND_MODE === 'demo' || config.OUTBOUND_MODE === 'live') &&
+    config.TWILIO_ACCOUNT_SID !== undefined &&
+    config.TWILIO_AUTH_TOKEN !== undefined
+      ? (overrides.recorder ??
+        new TwilioCallRecorder({
+          accountSid: config.TWILIO_ACCOUNT_SID,
+          authToken: config.TWILIO_AUTH_TOKEN,
+        }))
+      : undefined;
+  if (recorder !== undefined) log.warn({}, 'RECORD_CALLS is on: every real call leg is recorded');
+
   // The simulated network needs the desk (its callees) and the desk needs the dispatcher: bound lazily.
   let desk: CallDesk | null = null;
   const line = phoneLine(config, endpoint, log, overrides, webPhone, async (channel, request) => {
@@ -188,6 +205,7 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
     feed,
     ...(memory === undefined ? {} : { memory }),
     ...(overrides.wait === undefined ? {} : { wait: overrides.wait }),
+    ...(recorder === undefined ? {} : { recorder }),
     onInterrupt: () => {
       latency.recordInterruption();
     },
@@ -272,6 +290,7 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
             model: config.llm === 'muse' ? config.MUSE_MODEL : null,
             sms: config.SMS_ENABLED,
             memory: config.MEMORY_ENABLED,
+            recording: recorder !== undefined,
             businessHours: config.OUTBOUND_BUSINESS_HOURS,
             retry: {
               maxAttempts: config.retry.maxAttempts,

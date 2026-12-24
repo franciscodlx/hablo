@@ -180,6 +180,22 @@ export function callbackOpening(language: LanguageCode, report: MissionReport): 
   }
 }
 
+/**
+ * The result left on the caller's voicemail when the callback reaches it (ADR 0026): who is calling, the
+ * result in the caller's language (or why it failed), goodbye. No model needed.
+ */
+export function voicemailResult(language: LanguageCode, report: MissionReport): string {
+  const result = report.outcome?.callerSummary.trim();
+  const body = result === undefined || result === '' ? failureReport(language, report) : result;
+  const bye: Readonly<Record<LanguageCode, string>> = {
+    'en-US': 'Goodbye.',
+    'es-MX': 'Hasta luego.',
+    'pt-BR': 'Tchau.',
+    'fr-FR': 'Au revoir.',
+  };
+  return `${callbackOpening(language, report)} ${body} ${bye[language]}`;
+}
+
 /** First words of a live consult (ADR 0011): Hablo is on the other line and needs an answer. */
 export function consultOpening(
   language: LanguageCode,

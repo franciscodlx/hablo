@@ -44,6 +44,8 @@ interface ServerInfo {
   readonly model: string | null;
   readonly sms: boolean;
   readonly memory: boolean;
+  /** Absent on servers older than ADR 0027. */
+  readonly recording?: boolean;
   readonly businessHours: boolean;
   readonly retry: {
     readonly maxAttempts: number;
@@ -183,6 +185,13 @@ function serverChecks(
   );
   add('server', 'SMS', server.sms ? 'ok' : 'warn', server.sms ? 'on' : 'off: no result or retry texts');
   add('server', 'memory', server.memory ? 'ok' : 'warn', server.memory ? 'on' : 'off: no "welcome back"');
+  if (server.recording === true)
+    add(
+      'server',
+      'call recording',
+      'warn',
+      'on (RECORD_CALLS): for filming only; turn it off before judges call',
+    );
   const quick = server.retry.busySeconds <= 120;
   add(
     'server',

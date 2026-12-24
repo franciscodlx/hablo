@@ -33,7 +33,7 @@ const XML_HEADER = '<?xml version="1.0" encoding="UTF-8"?>';
 /** TwiML that answers an incoming call according to the desk's plan. */
 export function answerTwiml(plan: AnswerPlan, settings: RelayTwimlSettings): string {
   if (plan.kind === 'hangup') return hangupTwiml();
-  if (plan.kind === 'busy') {
+  if (plan.kind === 'busy' || plan.kind === 'message') {
     return `${XML_HEADER}<Response><Say language="${plan.language}">${escapeXml(plan.message)}</Say><Hangup/></Response>`;
   }
   const relay = attributes({

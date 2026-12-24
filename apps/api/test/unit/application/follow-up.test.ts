@@ -364,6 +364,31 @@ describe('CallDesk · consult and callback legs', () => {
     expect((await missions.findById('ms_1'))?.consults[1]?.status).toBe('unreachable');
   });
 
+  it('leaves the result on the caller’s voicemail after the beep (ADR 0026)', async () => {
+    const { front, missions, caller, dispatcher } = desk();
+    await missions.save(completed);
+    expect(
+      await front.answerOutbound({
+        callSid: 'CAb',
+        missionId: 'ms_1',
+        leg: 'callback',
+        answeredBy: 'machine_end_beep',
+      }),
+    ).toEqual({
+      kind: 'message',
+      language: 'es-MX',
+      message:
+        'Hola Ana Ruiz, soy Hablo, te llamo con el resultado de tu llamada a Sunrise Clinic. Quedó el martes 9 AM Hasta luego.',
+    });
+    // The callback asks Twilio to wait for the beep; the consult never asks for detection.
+    await dispatcher.placeFollowUp(completed, 'callback');
+    expect(caller.calls.at(-1)).toMatchObject({
+      leg: 'callback',
+      machineDetection: true,
+      leaveMessage: true,
+    });
+  });
+
   it('calls back only finished missions, opening with the result in the caller language', async () => {
     const { front, missions } = desk();
     await missions.save(calling);

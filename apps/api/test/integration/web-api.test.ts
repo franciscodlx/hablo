@@ -83,6 +83,7 @@ describe('web API (ADR 0014, 0015)', () => {
   // In demo mode (ADR 0025) the same call by typing stays on the simulated network: Twilio places nothing.
   const DEMO_ENV = {
     OUTBOUND_MODE: 'demo',
+    RECORD_CALLS: 'true',
     TWILIO_ACCOUNT_SID: `AC${'0'.repeat(32)}`,
     TWILIO_PHONE_NUMBER: '+19789515418',
     DEMO_RECEPTIONIST_NUMBER: '+19784044487',
@@ -95,12 +96,14 @@ describe('web API (ADR 0014, 0015)', () => {
     async (_mode, env) => {
       const twilio = new FakeCaller();
       const texts = new FakeSms();
+      const recorded: string[] = [];
       server = await startLocalServer({
         wait: instant,
         holdMs: 10_000,
         env,
         twilioCaller: twilio,
         twilioMessenger: texts,
+        recorder: { start: (callSid) => Promise.resolve(void recorded.push(callSid)) },
       });
       const local = server;
       expect((await request(local.url).get('/api/config').expect(200)).body).toMatchObject({
@@ -174,6 +177,7 @@ describe('web API (ADR 0014, 0015)', () => {
       expect(lines(live.events, 'mission').map((line) => line.text)).toContain('1');
       expect(twilio.calls).toEqual([]);
       expect(texts.sent).toEqual([]);
+      expect(recorded).toEqual([]); // typed calls never reach Twilio, so nothing to record
     },
   );
 

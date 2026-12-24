@@ -79,7 +79,8 @@ export function intakeTools(
           targetLanguage: {
             type: 'string',
             enum: [...SUPPORTED_LANGUAGES],
-            description: 'Language spoken by the person who will answer.',
+            description:
+              "Language spoken by the person who will answer: the main language of the number's country unless the caller said otherwise, not the caller's own language.",
           },
           goal: { type: 'string', description: 'What the call must achieve, in one sentence, in English.' },
           facts: {

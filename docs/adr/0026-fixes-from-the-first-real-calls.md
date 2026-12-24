@@ -26,6 +26,10 @@ simulated network could not:
    a Mexican mobile that a person answered, so Hablo hung up and the caller missed the result.
 6. **Replies to texts in Mexico went nowhere.** Texts to Mexican phones arrive from a carrier short code
    (76400), not from Hablo's number, so "Reply CANCELAR" could never be delivered.
+7. **The clinic spoke Spanish.** Asked for "la clínica Sunrise", the intake set the clinic's language to
+   the caller's, and Maya answered in whatever language she heard, so the demo showed no language bridge.
+8. **The result callback reached a voicemail** and Hablo talked to the greeting ("Sorry, I didn't catch
+   that"), once detection was off for that leg.
 
 ## Decision
 
@@ -41,11 +45,15 @@ simulated network could not:
    hangs up. A turn that works resets the count.
 4. **Each question rides on its own call.** The consult records the CallSid that carries it. The end, the
    status callback or an answer from another consult call never settles it.
-5. **Answering-machine detection only on the mission leg** to a real target. The consult and the callback
-   ring the person who just asked for the call. A result left on their voicemail is still a result.
+5. **Answering-machine detection where it helps.** On the mission leg to a real target, to retry a
+   voicemail. On the result callback with `DetectMessageEnd`: on a voicemail Hablo waits for the beep and
+   leaves the result as a message (`voicemailResult`, no model), and a person taken for a machine still
+   hears it. Never on the consult, which needs a person now.
 6. **Texts say how to answer.** With real SMS, only callers in the same country as Hablo's number (+1) are
    told to reply. Everyone else is told to call Hablo's number to cancel or change the time. When the other
    side needs the caller (`needs_caller`), the result SMS ends with "To decide, call me at …".
+7. **The demo clinic speaks only English**, as a US clinic would, and the intake takes the language there
+   from the number's country unless the caller says otherwise, never from the caller's own language.
 
 ## Consequences
 

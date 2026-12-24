@@ -111,6 +111,11 @@ export interface PlaceCallRequest {
   readonly timeLimitSeconds: number;
   /** Ask Twilio to tell humans from answering machines (`AnsweredBy`). */
   readonly machineDetection: boolean;
+  /**
+   * With `machineDetection`: on a machine, wait for the end of its greeting (`machine_end_*`) so a message
+   * can be left after the beep (result callbacks, ADR 0026).
+   */
+  readonly leaveMessage?: boolean;
   /** A call by typing (ADR 0025): placed on the simulated phone network whatever the mode. */
   readonly simulated?: true;
 }
@@ -118,6 +123,11 @@ export interface PlaceCallRequest {
 /** Places outbound phone calls (Twilio REST in production, a simulated network locally). */
 export interface OutboundCaller {
   placeCall(request: PlaceCallRequest): Promise<{ readonly callSid: string }>;
+}
+
+/** Starts a recording of a call in progress (ADR 0027): demo video only. */
+export interface CallRecorder {
+  start(callSid: string): Promise<void>;
 }
 
 /** Sends text messages (Twilio Messaging in production, the simulated network locally). */

@@ -343,13 +343,27 @@ export class MissionDispatcher {
       statusCallbackUrl: settings.statusCallbackUrl(mission.id, leg),
       timeoutSeconds: settings.ringTimeoutSeconds,
       timeLimitSeconds: settings.timeLimitSeconds,
-      // Answering-machine detection only where a machine is worth telling apart: the target. Not the demo
-      // receptionist (Hablo's own number, whose menu sounds like a voicemail greeting), and not the
-      // caller, who just asked for this call: detection hung up on real people answering (ADR 0026), and
-      // a result left on their voicemail is still a result.
-      machineDetection: settings.machineDetection && leg === 'mission' && to !== settings.rules.demoNumber,
+      // Answering-machine detection where it helps (ADR 0026):
+      // - the target, to retry a voicemail; never the demo receptionist (Hablo's own number, whose menu
+      //   sounds like a voicemail greeting);
+      // - the result callback, waiting for the beep: on voicemail the result is left as a message, and a
+      //   person taken for a machine still hears it;
+      // - never the consult, which needs a person to answer a question now.
+      ...detection(settings.machineDetection, leg, to, settings.rules.demoNumber),
     });
   }
+}
+
+function detection(
+  enabled: boolean,
+  leg: OutboundLeg,
+  to: string,
+  demoNumber: string | null,
+): { readonly machineDetection: boolean; readonly leaveMessage?: true } {
+  if (!enabled || to.startsWith('client:')) return { machineDetection: false };
+  if (leg === 'mission') return { machineDetection: to !== demoNumber };
+  if (leg === 'callback') return { machineDetection: true, leaveMessage: true };
+  return { machineDetection: false };
 }
 
 function describe(error: unknown): string {

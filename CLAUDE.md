@@ -45,7 +45,10 @@ confirmed _mission_, then makes the outbound call in the target's language and r
 - Real-call fixes (ADR 0026): no AMD toward `DEMO_RECEPTIONIST_NUMBER`; `endsOnGoodbye` (intake, consult,
   callback) hangs up after `saysGoodbye`; two model failures in a row → `unavailable` line + hang up;
   consults carry their CallSid (`consultCallMatches`); AMD only on the mission leg; real SMS: only
-  `textRepliesFrom` (+1) callers are told to reply, others to call.
+  `textRepliesFrom` (+1) callers are told to reply, others to call; callback AMD `DetectMessageEnd` →
+  `voicemailResult`; demo clinic English-only.
+- Recording (ADR 0027): `RECORD_CALLS=true` (filming only, default off) records real legs two-channel;
+  `pnpm recordings:fetch [--hours=2] [--delete]` → `recordings/` (git-ignored).
 - Submission (English): `docs/SUBMISSION.md` (Devpost text, placeholders `{{PHONE_NUMBER}}`, `{{CALL_ME_CODE}}`,
   `{{VIDEO_URL}}`), `docs/VIDEO.md` (script), `docs/architecture.svg/.png`, `pnpm screenshots` → `docs/screenshots/`.
 - Port 7310 (API), 7318 (container smoke). Secrets only in `.env` (gitignored): never print their values.

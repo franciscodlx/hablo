@@ -76,6 +76,14 @@ const schema = z.object({
     .enum(['true', 'false'])
     .default('true')
     .transform((value) => value === 'true'),
+  /**
+   * Record every real call leg on Twilio, two channels (ADR 0027): for filming the demo video only. Off by
+   * default; callers are not told, so turn it off again before anyone else calls.
+   */
+  RECORD_CALLS: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
   /** Where the simulated phone network reaches this server (default: loopback on PORT). */
   SIMULATED_NETWORK_URL: optional,
 

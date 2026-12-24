@@ -20,6 +20,7 @@ import {
 } from '../../../src/domain/mission.js';
 import { isE164, maskPhone, normalizePhone } from '../../../src/domain/phone.js';
 import { phrasesFor, saysGoodbye } from '../../../src/domain/phrases.js';
+import { receptionistPrompt } from '../../../src/application/receptionist.js';
 
 describe('language', () => {
   it('maps recognizer tags to the closest supported language', () => {
@@ -209,5 +210,12 @@ describe('saysGoodbye', () => {
       'Goodbye? Is there anything else?',
     ])
       expect(saysGoodbye(reply), reply).toBe(false);
+  });
+});
+
+describe('the demo clinic speaks English (ADR 0026)', () => {
+  it('Maya answers only in English, and the intake takes the language from the number', () => {
+    expect(receptionistPrompt(new Date('2026-12-10T18:00:00Z'))).toContain('you speak only English');
+    expect(receptionistPrompt(new Date('2026-12-10T18:00:00Z'))).not.toContain('language the caller uses');
   });
 });

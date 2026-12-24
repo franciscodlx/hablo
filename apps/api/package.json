@@ -15,6 +15,7 @@
     "call": "tsx --env-file-if-exists=../../.env scripts/call.ts",
     "demo": "tsx --env-file-if-exists=../../.env scripts/demo.ts",
     "preflight": "tsx --env-file-if-exists=../../.env scripts/preflight.ts",
+    "recordings:fetch": "tsx --env-file-if-exists=../../.env scripts/recordings.ts",
     "smoke": "tsx scripts/smoke.ts",
     "twilio:setup": "tsx --env-file-if-exists=../../.env scripts/twilio-setup.ts",
     "eval": "tsx --env-file-if-exists=../../.env scripts/eval.ts"

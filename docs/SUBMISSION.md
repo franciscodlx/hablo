@@ -1,7 +1,7 @@
 # Devpost submission — Hablo
 
 Copy each section into the matching Devpost field. Fill the three placeholders before submitting:
-`{{PHONE_NUMBER}}` (Hablo's Twilio number), `{{CALL_ME_CODE}}` (the "call me" access code) and
+`+1 978 951 5418` (Hablo's Twilio number), `HABLO2027` (the "call me" access code) and
 `{{VIDEO_URL}}` (the public YouTube video).
 
 ---
@@ -21,14 +21,14 @@ Track 1: The Voice AI Agent
 
 ## Testing access
 
-- **Call Hablo:** {{PHONE_NUMBER}}. Speak English, Spanish, Portuguese or French. Try: _"Hi, I'm Sam.
+- **Call Hablo:** +1 978 951 5418. Speak English, Spanish, Portuguese or French. Try: _"Hi, I'm Sam.
   Please call Sunrise Family Clinic at +1 415 555 0134 to book a check-up next week."_ Say "yes" when
   Hablo reads the plan back, then hang up: Hablo calls the demo clinic, may call you back on a second
   line to ask for your date of birth, and finally texts and calls you with the result. In this demo
   every mission goes to Sunrise Family Clinic, whatever number you give (a fictional clinic answered by Hablo's own demo
   receptionist), so no real business is ever called.
 - **Have Hablo call you:** https://hablo.franciscodlx.dev → _Call me_ → your number and the access code
-  **{{CALL_ME_CODE}}**.
+  **HABLO2027.
 - **No phone needed:** https://hablo.franciscodlx.dev → _Call by typing_. The same agent, webhooks and
   relay socket, in text; the consult and the callback ring the browser tab. Typed calls run on a
   simulated phone network next to the real one, so try as often as you like: they never place a real
@@ -143,7 +143,7 @@ open for the people we have in mind:
 - Safety by construction: an explicit fresh "yes" enforced in code, the AI disclosure fixed in code,
   signed webhooks and relay handshakes, sealed caller memory (HMAC-keyed, AES-GCM) that only verified
   callers can use or erase.
-- 258 API tests, Playwright + axe end to end on desktop and mobile (including a busy clinic that
+- 262 API tests, Playwright + axe end to end on desktop and mobile (including a busy clinic that
   Hablo tries again until it answers).
 
 ### What we learned

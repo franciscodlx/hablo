@@ -416,6 +416,7 @@ describe('a returning caller (ADR 0019)', () => {
 describe('demo mode with calls by typing next to real calls (ADR 0025)', () => {
   it('sends a phone caller’s mission out through Twilio, to the demo receptionist number', async () => {
     const twilio = new FakeCaller();
+    const recorded: string[] = [];
     server = await startLocalServer({
       wait: instant,
       env: {
@@ -423,9 +424,11 @@ describe('demo mode with calls by typing next to real calls (ADR 0025)', () => {
         TWILIO_ACCOUNT_SID: `AC${'0'.repeat(32)}`,
         TWILIO_PHONE_NUMBER: '+19789515418',
         DEMO_RECEPTIONIST_NUMBER: '+19784044487',
+        RECORD_CALLS: 'true',
       },
       twilioCaller: twilio,
       twilioMessenger: { sendSms: () => Promise.resolve() },
+      recorder: { start: (callSid) => Promise.resolve(void recorded.push(callSid)) },
     });
     await intake(server);
     const deadline = Date.now() + 5000;
@@ -441,5 +444,7 @@ describe('demo mode with calls by typing next to real calls (ADR 0025)', () => {
     expect(twilio.calls[0]).not.toHaveProperty('simulated');
     const [mission] = await server.container.missions.recent(1);
     expect(mission).toMatchObject({ status: 'calling', requesterPhone: '+525512345678', attempts: 1 });
+    // RECORD_CALLS (ADR 0027): the phone caller's leg was recorded.
+    expect(recorded).toEqual([mission?.callSid]);
   });
 });

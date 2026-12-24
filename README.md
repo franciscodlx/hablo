@@ -250,7 +250,7 @@ deploy/                compose (hardened app + tunnel connector), deploy, contai
 
 ## Quality
 
-- 258 API tests (Vitest): domain, call session (barge-in, preemption, tool loops, quiet turns, keys, notes,
+- 262 API tests (Vitest): domain, call session (barge-in, preemption, tool loops, quiet turns, keys, notes,
   failures, time limit, lazy opening), tools, dispatcher and dial policy, consult broker, adapters (Muse,
   Twilio REST + SMS, SQLite), and full missions over HTTP + WebSocket through the simulated phone network:
   phone menu, live consult, unreachable caller, answering machines, busy, no-answer, SMS and callback;
@@ -293,7 +293,8 @@ deploy/                compose (hardened app + tunnel connector), deploy, contai
     one server in `demo` mode serves phone, browser and typed calls; typed calls never cost a real dial
     ([ADR 0025](docs/adr/0025-typed-calls-next-to-real-calls.md)). Plus fixes from the first real calls: answering-machine
     detection only toward real targets, a goodbye hangs up, a failing model ends the call politely, each
-    consult question tied to its own call, texts that say how to answer from any country ([ADR 0026](docs/adr/0026-fixes-from-the-first-real-calls.md)).
+    consult question tied to its own call, texts that say how to answer from any country, results left on voicemail, an English-only demo clinic. And `RECORD_CALLS` for filming the video
+    ([ADR 0027](docs/adr/0027-recording-calls-for-the-demo-video.md)) ([ADR 0026](docs/adr/0026-fixes-from-the-first-real-calls.md)).
 
 ## License
 

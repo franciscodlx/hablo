@@ -46,6 +46,8 @@ export interface ServerInfo {
   readonly model: string | null;
   readonly sms: boolean;
   readonly memory: boolean;
+  /** RECORD_CALLS (ADR 0027). */
+  readonly recording: boolean;
   readonly businessHours: boolean;
   readonly retry: {
     readonly maxAttempts: number;
