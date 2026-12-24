@@ -63,8 +63,9 @@ simulated network could not:
 7. **The demo clinic speaks only English**, as a US clinic would, and the intake takes the language there
    from the number's country unless the caller says otherwise, never from the caller's own language.
 
-8. **Language follows real sentences.** After the caller's first words, the session switches to a
-   detected language only for an utterance of at least four words. Asking for another language still
+8. **Language follows real sentences.** The session switches to a detected language only for an utterance
+   of at least four words, or two on the caller's first sentence. A single word never switches: "Close."
+   for "Hola" once flipped a call to English. Asking for another language still
    works: by saying so in a sentence, or through `set_language`.
 9. **The mission prompt is explicit.** Every word written is spoken, so no narration and no words with
    `press_keys`/`wait_silently`. No goodbye while the goal is open. A second `ask_caller` is allowed and

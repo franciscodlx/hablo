@@ -81,6 +81,12 @@ describe('CallSession', () => {
     expect(call.currentLanguage).toBe('en-US');
   });
 
+  it('never switches on a single misheard first word ("Close." for "Hola", ADR 0026)', async () => {
+    const { call } = session(new ScriptedModel([[text('¿A quién llamo?')]]), [], 'es-MX');
+    await call.onCallerSpeech('Close.', 'en-US');
+    expect(call.currentLanguage).toBe('es-MX');
+  });
+
   it('while holding for the caller, never asks the model: a fixed line now and then, then back to work (ADR 0026)', async () => {
     let waiting = true;
     const model = new ScriptedModel([[text('Thanks for waiting. She would like Tuesday at nine.')]]);

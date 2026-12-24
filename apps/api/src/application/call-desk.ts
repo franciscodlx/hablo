@@ -412,14 +412,17 @@ export class CallDesk {
       ...(profile.leg === 'mission'
         ? {
             silentTools: ['press_keys', 'wait_silently'],
-            preambleTools: ['report_outcome'],
+            preambleTools: ['report_outcome', 'set_language'],
             quietNudgeMs: this.deps.quietNudgeMs ?? 8000,
           }
         : {}),
       // Preambles Muse sends before a tool (ADR 0026): "Voy a preparar el resumen de tu llamada." before
       // the read-back, "Te escucho — paso tu fecha a la clínica." before the goodbye. Only the rest is said.
-      ...(profile.leg === 'intake' ? { preambleTools: ['draft_mission', 'confirm_mission'] } : {}),
-      ...(profile.leg === 'consult' ? { preambleTools: ['relay_answer'] } : {}),
+      ...(profile.leg === 'intake'
+        ? { preambleTools: ['draft_mission', 'confirm_mission', 'set_language'] }
+        : {}),
+      ...(profile.leg === 'consult' ? { preambleTools: ['relay_answer', 'set_language'] } : {}),
+      ...(profile.leg === 'callback' ? { preambleTools: ['set_language'] } : {}),
       ...(this.deps.onTurn === undefined ? {} : { onTurn: this.deps.onTurn }),
       ...(this.deps.onInterrupt === undefined ? {} : { onInterrupt: this.deps.onInterrupt }),
       ...(this.deps.wait === undefined ? {} : { wait: this.deps.wait }),

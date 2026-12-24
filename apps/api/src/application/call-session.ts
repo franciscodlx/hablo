@@ -98,6 +98,8 @@ const HOLD_REPLY_MS = 25_000;
 
 /** Words a caller's sentence needs before Hablo follows its detected language (after the first one). */
 const MIN_WORDS_TO_SWITCH = 4;
+/** Words the caller's first sentence needs: their opening language was only a guess from their number. */
+const MIN_WORDS_FIRST = 2;
 
 function countWords(text: string): number {
   return text.split(/\s+/u).filter((word) => /\p{L}/u.test(word)).length;
@@ -202,10 +204,11 @@ export class CallSession {
     if (words === '') return;
     const detected = detectedLanguage === undefined ? null : matchLanguage(detectedLanguage);
     // Follow the language the caller speaks, but not on a few misheard words ("2 for 4" for "Sí, por
-    // favor" flipped a Spanish call to English, ADR 0026): only on a real sentence, or on their first words
-    // (the opening language is only a guess from their number).
-    if (detected !== null && (this.callerTurns === 0 || countWords(words) >= MIN_WORDS_TO_SWITCH))
-      this.language = detected;
+    // favor" flipped a Spanish call to English, ADR 0026): only on a real sentence, or on a short first
+    // sentence (the opening language is only a guess from their number).
+    // A single word never does ("Close." for "Hola" flipped a call, ADR 0026).
+    const needed = this.callerTurns === 0 ? MIN_WORDS_FIRST : MIN_WORDS_TO_SWITCH;
+    if (detected !== null && countWords(words) >= needed) this.language = detected;
     if (!isNote) this.callerTurns += 1;
     this.transcript.addUser(words);
     this.options.onLine?.(isNote ? 'note' : 'caller', isNote ? words.slice(1, -1) : words);
