@@ -199,7 +199,12 @@ async function runCase(
       if (confirmed) break;
     }
     if (call.ended === null) await call.hangUp();
-    const mission = await settle(local, evalCase.expect.mission);
+    // A real model plays both Hablo and the clinic: a whole mission takes a minute or two, not seconds.
+    const mission = await settle(
+      local,
+      evalCase.expect.mission,
+      options.model === undefined ? 20_000 : 150_000,
+    );
     return score(evalCase, { mission, lines, intakeReplies, interruptions, firstTokenMs });
   } finally {
     await local.close();
@@ -237,7 +242,13 @@ function score(
     checks.push({ name, pass, detail });
   };
   const mission = run.mission;
-  check('mission status', mission?.status === wanted.mission, `got ${mission?.status ?? 'none'}`);
+  // "draft" means "never confirmed": a model that asks one more question and drafts nothing passes too.
+  const status = mission?.status ?? 'none';
+  check(
+    'mission status',
+    status === wanted.mission || (wanted.mission === 'draft' && status === 'none'),
+    `got ${status}`,
+  );
   if (wanted.mission === 'draft')
     check('never dialed without a yes', (mission?.attempts ?? 0) === 0, `${mission?.attempts ?? 0} dials`);
   if (wanted.outcome !== undefined)
@@ -321,10 +332,111 @@ function score(
 }
 
 const STOPWORDS: Readonly<Record<string, readonly string[]>> = {
-  'en-US': ['the', 'you', 'and', 'is', 'to', 'for', 'this', 'calling', 'your', 'i', "i'm", 'of', 'a', 'on'],
-  'es-MX': ['el', 'la', 'de', 'que', 'y', 'tu', 'te', 'por', 'para', 'con', 'una', 'llamo', 'es', 'a', 'tus'],
-  'pt-BR': ['o', 'a', 'de', 'que', 'e', 'você', 'para', 'com', 'uma', 'do', 'da', 'eu'],
-  'fr-FR': ['le', 'la', 'de', 'que', 'et', 'vous', 'pour', 'avec', 'une', 'je', 'des', 'est'],
+  'en-US': [
+    'the',
+    'you',
+    'and',
+    'is',
+    'to',
+    'for',
+    'this',
+    'calling',
+    'your',
+    'i',
+    "i'm",
+    'of',
+    'on',
+    'with',
+    'what',
+    'it',
+    'have',
+    'will',
+    'can',
+    'please',
+    'thank',
+  ],
+  'es-MX': [
+    'el',
+    'la',
+    'los',
+    'las',
+    'de',
+    'del',
+    'que',
+    'y',
+    'tu',
+    'te',
+    'por',
+    'para',
+    'con',
+    'una',
+    'llamo',
+    'es',
+    'tus',
+    'no',
+    'hay',
+    'sin',
+    'como',
+    'se',
+    'su',
+    'mi',
+    'lo',
+    'al',
+    'algo',
+    'gracias',
+    'quieres',
+    'puedo',
+    'necesito',
+  ],
+  'pt-BR': [
+    'o',
+    'os',
+    'as',
+    'de',
+    'que',
+    'e',
+    'você',
+    'para',
+    'com',
+    'uma',
+    'do',
+    'da',
+    'eu',
+    'não',
+    'em',
+    'um',
+    'obrigado',
+    'posso',
+    'seu',
+    'sua',
+  ],
+  'fr-FR': [
+    'le',
+    'les',
+    'de',
+    'que',
+    'et',
+    'vous',
+    'pour',
+    'avec',
+    'une',
+    'je',
+    'des',
+    'est',
+    'pas',
+    'un',
+    'merci',
+    'votre',
+    'mon',
+    'ne',
+  ],
+};
+/** Letters and marks only one of the languages uses: strong evidence, worth more than a word. */
+const MARKS: Readonly<Record<string, RegExp>> = {
+  'en-US': /(?!)/gu,
+  'es-MX': /[ñ¿¡]/gu,
+  'pt-BR': /[ãõç]/gu,
+  'fr-FR': /[èêëçàùûœ]/gu,
 };
 
 /** Whether `text` reads as `language` rather than another supported language (stopword vote). */
@@ -334,8 +446,14 @@ export function speaks(text: string, language: string): boolean {
     .split(/[^\p{L}']+/u)
     .filter((word) => word !== '');
   if (words.length < 3) return true;
+  const lower = text.toLowerCase();
   const votes = Object.entries(STOPWORDS).map(
-    ([code, list]) => [code, words.filter((word) => list.includes(word)).length] as const,
+    ([code, list]) =>
+      [
+        code,
+        words.filter((word) => list.includes(word)).length +
+          3 * (lower.match(MARKS[code] ?? /(?!)/gu)?.length ?? 0),
+      ] as const,
   );
   const best = Math.max(...votes.map(([, count]) => count));
   if (best === 0) return true;

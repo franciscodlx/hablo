@@ -51,6 +51,12 @@ export interface CallSessionOptions {
    * legs with the caller (intake, consult, callback), so nobody is left on an open line.
    */
   readonly endsOnGoodbye?: boolean;
+  /**
+   * True while Hablo waits for the caller's answer to a question it asked on another line (ADR 0026). The
+   * other side's words are kept for context but not sent to the model, which would otherwise fill the
+   * hold with narration; at most every `HOLD_REPLY_MS` Hablo says a fixed "still checking" line.
+   */
+  readonly holding?: () => Promise<boolean>;
 }
 
 interface RunningTurn {
@@ -62,6 +68,9 @@ const DEFAULT_MAX_TOOL_ROUNDS = 4;
 /** Average text-to-speech pace, used only to let a goodbye finish before hanging up. */
 const SPOKEN_CHARS_PER_SECOND = 14;
 const MAX_GOODBYE_WAIT_MS = 6000;
+
+/** Least time between two "still checking" lines while Hablo holds for the caller (ADR 0026). */
+const HOLD_REPLY_MS = 25_000;
 
 /** Words a caller's sentence needs before Hablo follows its detected language (after the first one). */
 const MIN_WORDS_TO_SWITCH = 4;
@@ -94,6 +103,8 @@ export class CallSession {
   private ended = false;
   /** Model failures in a row: after `MAX_MODEL_FAILURES`, Hablo apologizes and hangs up. */
   private failuresInARow = 0;
+  /** When Hablo last finished saying something (monotonic ms), for the hold line's pace. */
+  private lastSpokeAt = Number.NEGATIVE_INFINITY;
   private pendingOpening: string | null = null;
 
   constructor(private readonly options: CallSessionOptions) {
@@ -168,7 +179,22 @@ export class CallSession {
     this.transcript.addUser(words);
     this.options.onLine?.(isNote ? 'note' : 'caller', isNote ? words.slice(1, -1) : words);
     if (sequence !== this.latestSpeech) return;
+    if (!isNote && this.options.holding !== undefined && (await this.options.holding())) {
+      this.holdReply();
+      return;
+    }
     await this.startTurn();
+  }
+
+  /** On hold for the caller's answer: a fixed line now and then, never the model (ADR 0026). */
+  private holdReply(): void {
+    const now = this.options.clock.monotonicMs();
+    if (now - this.lastSpokeAt < HOLD_REPLY_MS) return;
+    const line = phrasesFor(this.language).stillChecking;
+    this.options.channel.speak(line, { last: true, language: this.language });
+    this.transcript.addAssistant(line);
+    this.options.onLine?.('hablo', line);
+    this.lastSpokeAt = now;
   }
 
   /** The caller spoke over Hablo. `heard` is what text-to-speech had said when it stopped. */
@@ -249,6 +275,8 @@ export class CallSession {
     const closeReply = (): void => {
       if (closed) return;
       closed = true;
+      // The turn's start is close enough for pacing the hold line, and reads the clock no extra time.
+      this.lastSpokeAt = started;
       channel.speak('', { last: true, language: this.language });
       if (spoken.trim() !== '') this.options.onLine?.('hablo', spoken.trim());
     };

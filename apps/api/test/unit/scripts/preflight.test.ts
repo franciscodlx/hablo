@@ -207,3 +207,17 @@ describe('production .env check (ADR 0024)', () => {
     );
   });
 });
+
+describe('eval language check (ADR 0026)', () => {
+  it('reads the language from words and from marks only one language uses', async () => {
+    const { speaks } = await import('../../../scripts/lib/evals.js');
+    expect(
+      speaks('¿Hay algo que no deba aceptar sin preguntarte primero, como pagos o contratos?', 'es-MX'),
+    ).toBe(true);
+    expect(
+      speaks("Hi Amador, it's Hablo. I'm on the line with Sunrise clinic and they need something.", 'es-MX'),
+    ).toBe(false);
+    expect(speaks('Olá, aqui é o Hablo. Você pode me dizer sua data de nascimento?', 'pt-BR')).toBe(true);
+    expect(speaks('Bonjour, ici Hablo. Pouvez-vous me donner votre date de naissance ?', 'fr-FR')).toBe(true);
+  });
+});

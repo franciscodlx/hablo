@@ -13,6 +13,8 @@ export interface Phrases {
   readonly timeUp: string;
   /** The model keeps failing: Hablo apologizes and hangs up instead of looping. */
   readonly unavailable: string;
+  /** Said to the other side, at most now and then, while Hablo waits for the caller's answer (ADR 0026). */
+  readonly stillChecking: string;
 }
 
 const PHRASES: Readonly<Record<LanguageCode, Phrases>> = {
@@ -24,6 +26,7 @@ const PHRASES: Readonly<Record<LanguageCode, Phrases>> = {
     busy: 'Hablo is helping other callers right now. Please call again in a few minutes. Goodbye.',
     timeUp: "We've reached the time limit for this call. Your request is saved. Goodbye.",
     unavailable: "I'm sorry, Hablo isn't available right now. Please call again a little later. Goodbye.",
+    stillChecking: "Thank you, I'm still checking. One moment, please.",
   },
   'es-MX': {
     greeting:
@@ -34,6 +37,7 @@ const PHRASES: Readonly<Record<LanguageCode, Phrases>> = {
     timeUp: 'Llegamos al límite de tiempo de esta llamada. Tu solicitud quedó guardada. Hasta luego.',
     unavailable:
       'Lo siento, Hablo no está disponible en este momento. Llama de nuevo en un rato. Hasta luego.',
+    stillChecking: 'Gracias, sigo consultando. Un momento, por favor.',
   },
   'pt-BR': {
     greeting:
@@ -43,6 +47,7 @@ const PHRASES: Readonly<Record<LanguageCode, Phrases>> = {
     busy: 'O Hablo está atendendo outras pessoas agora. Ligue de novo em alguns minutos. Tchau.',
     timeUp: 'Chegamos ao limite de tempo desta ligação. Seu pedido foi salvo. Tchau.',
     unavailable: 'Desculpe, o Hablo não está disponível agora. Ligue de novo daqui a pouco. Tchau.',
+    stillChecking: 'Obrigado, ainda estou verificando. Um momento, por favor.',
   },
   'fr-FR': {
     greeting:
@@ -53,6 +58,7 @@ const PHRASES: Readonly<Record<LanguageCode, Phrases>> = {
     busy: "Hablo aide d'autres personnes en ce moment. Rappelez dans quelques minutes. Au revoir.",
     timeUp: "Nous avons atteint la durée maximale de l'appel. Votre demande est enregistrée. Au revoir.",
     unavailable: "Désolé, Hablo n'est pas disponible pour le moment. Rappelez un peu plus tard. Au revoir.",
+    stillChecking: "Merci, je vérifie encore. Un instant, s'il vous plaît.",
   },
 };
 

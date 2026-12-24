@@ -13,6 +13,7 @@ function session(
   tools: readonly Tool[] = [],
   language: LanguageCode = 'en-US',
   endsOnGoodbye = false,
+  holding?: () => Promise<boolean>,
 ) {
   const channel = new RecordingChannel();
   const samples: TurnSample[] = [];
@@ -27,6 +28,7 @@ function session(
     onTurn: (sample) => samples.push(sample),
     wait: instant,
     endsOnGoodbye,
+    ...(holding === undefined ? {} : { holding }),
   });
   return { call, channel, samples };
 }
@@ -77,6 +79,24 @@ describe('CallSession', () => {
     expect(call.currentLanguage).toBe('es-MX');
     await call.onCallerSpeech('Actually, can we continue in English please', 'en-US');
     expect(call.currentLanguage).toBe('en-US');
+  });
+
+  it('while holding for the caller, never asks the model: a fixed line now and then, then back to work (ADR 0026)', async () => {
+    let waiting = true;
+    const model = new ScriptedModel([[text('Thanks for waiting. She would like Tuesday at nine.')]]);
+    const { call, channel } = session(model, [], 'en-US', false, () => Promise.resolve(waiting));
+    await call.onCallerSpeech('Sure, I will hold.');
+    await call.onCallerSpeech('Still there?');
+    await call.onCallerSpeech('No problem, take your time.');
+    expect(model.requests).toHaveLength(0);
+    // One "still checking" line, not one per remark (the clock moves 10 ms per read in this test).
+    expect(channel.replies).toEqual([phrasesFor('en-US').stillChecking]);
+    waiting = false;
+    await call.onNote('Ana answered your question "Which time?": Tuesday at nine');
+    expect(model.requests).toHaveLength(1);
+    expect(channel.replies.at(-1)).toBe('Thanks for waiting. She would like Tuesday at nine.');
+    // The model still sees what the other side said while it held.
+    expect(JSON.stringify(model.requests[0]?.messages)).toContain('No problem, take your time.');
   });
 
   it('ignores empty utterances and unknown languages', async () => {

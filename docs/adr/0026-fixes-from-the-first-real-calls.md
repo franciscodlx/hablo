@@ -69,12 +69,19 @@ simulated network could not:
 9. **The mission prompt is explicit.** Every word written is spoken, so no narration and no words with
    `press_keys`/`wait_silently`. No goodbye while the goal is open. A second `ask_caller` is allowed and
    expected (a date of birth after the time).
+   The prompt alone did not stop the narration (the next Muse eval still heard "Checking Ana's preference —
+   I'll keep holding"). So **while a consult is open, the clinic's words never reach the model**: they are
+   kept in the transcript, and Hablo answers at most every 25 s with a fixed line ("Thank you, I'm still
+   checking. One moment, please."). The caller's answer arrives as a note and Muse takes the call back. No
+   narration is possible, and holds cost no tokens.
 
 10. **Evals that converse.** The first run with Muse failed 0/6: every mission stayed a draft, because the
     fixed scripts said "yes" to whatever Muse asked first. Cases now open with their scripted lines and then
     follow the conversation (`caller.then`: `yes` once a plan is drafted, `done` once confirmed, `answer`
     otherwise). Two checks were added: no narration to the target, and the consult and callback in the
-    caller's language.
+    caller's language. With a real model the harness waits up to 150 s for the mission to end (Muse plays the
+    clinic too), a case that expects no confirmed call also passes when no plan was drafted, and the
+    language check also counts marks only one language uses (¿ ñ, ã ç, è ê).
 
 ## Consequences
 

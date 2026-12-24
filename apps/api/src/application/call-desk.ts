@@ -117,6 +117,8 @@ interface Profile {
   readonly tools: readonly Tool[];
   readonly systemPrompt: CallSessionOptions['systemPrompt'];
   readonly digitMode?: 'until-pound' | 'single';
+  /** The mission leg: waiting for the caller's answer to a consult (ADR 0026). */
+  readonly holding?: () => Promise<boolean>;
 }
 
 /**
@@ -404,6 +406,7 @@ export class CallDesk {
       systemPrompt: profile.systemPrompt,
       ...(profile.digitMode === undefined ? {} : { digitMode: profile.digitMode }),
       endsOnGoodbye: leg === 'intake' || leg === 'consult' || leg === 'callback',
+      ...(profile.holding === undefined ? {} : { holding: profile.holding }),
       ...(this.deps.onTurn === undefined ? {} : { onTurn: this.deps.onTurn }),
       ...(this.deps.onInterrupt === undefined ? {} : { onInterrupt: this.deps.onInterrupt }),
       ...(this.deps.wait === undefined ? {} : { wait: this.deps.wait }),
@@ -487,6 +490,10 @@ export class CallDesk {
             ...(broker === undefined ? {} : { consultant: broker }),
           }),
           systemPrompt: ({ now }) => missionPrompt(mission, now),
+          holding: async () => {
+            const latest = await missions.findById(mission.id);
+            return latest !== null && openConsult(latest) !== null;
+          },
         };
       case 'consult': {
         const question = openConsult(mission)?.question ?? '';
