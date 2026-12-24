@@ -73,7 +73,10 @@ export class ConsultBroker implements CallerConsultant {
     if (mission === null || open === null || !consultCallMatches(open, callSid)) return false;
     await this.deps.missions.save(settleConsult(mission, answer));
     const name = mission.requesterName ?? 'The caller';
-    await this.deliver(missionId, `${name} answered your question "${open.question}": ${answer}`);
+    await this.deliver(
+      missionId,
+      `${name} answered your question "${open.question}": ${answer}. Tell them now and carry on with the goal.`,
+    );
     return true;
   }
 

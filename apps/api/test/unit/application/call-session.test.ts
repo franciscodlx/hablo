@@ -99,6 +99,59 @@ describe('CallSession', () => {
     expect(JSON.stringify(model.requests[0]?.messages)).toContain('No problem, take your time.');
   });
 
+  it('on the clinic leg, never speaks words written next to a silent tool, and speaks the rest whole (ADR 0026)', async () => {
+    const channel = new RecordingChannel();
+    const silent = (name: string): Tool => ({
+      spec: { name, description: name, inputSchema: { type: 'object' } },
+      run: () => Promise.resolve({ content: 'ok', effects: { quiet: true } }),
+    });
+    const call = new CallSession({
+      call: { callSid: 'CA1', callerPhone: '+1', language: 'en-US', greeting: 'Hello.' },
+      model: new ScriptedModel([
+        [text('Pressed 1; waiting for the next menu.'), tool('press_keys', { digits: '1' })],
+        [],
+        [text('I am calling to book a check-up '), text('for Ana Ruiz.')],
+      ]),
+      tools: new ToolBox([silent('press_keys')]),
+      channel,
+      clock: new FixedClock(),
+      logger: silentLogger,
+      systemPrompt: () => 'p',
+      wait: instant,
+      silentTools: ['press_keys', 'wait_silently'],
+    });
+    await call.onCallerSpeech('For appointments, press 1.');
+    await call.onCallerSpeech('Sunrise Clinic, Maya speaking.');
+    expect(channel.replies).toEqual(['', 'I am calling to book a check-up for Ana Ruiz.']);
+    expect(JSON.stringify(call.messages)).not.toContain('waiting for the next menu');
+  });
+
+  it('picks a quiet line back up when both sides wait, at most twice (ADR 0026)', async () => {
+    const channel = new RecordingChannel();
+    const model = new ScriptedModel([
+      [text('Shall I book Tuesday at nine?')],
+      [text('Hello, are you there?')],
+    ]);
+    const call = new CallSession({
+      call: { callSid: 'CA1', callerPhone: '+1', language: 'en-US', greeting: 'Hello.' },
+      model,
+      tools: new ToolBox([]),
+      channel,
+      clock: new FixedClock(),
+      logger: silentLogger,
+      systemPrompt: () => 'p',
+      wait: instant,
+      quietNudgeMs: 20,
+    });
+    await call.onCallerSpeech('Okay.');
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(model.requests).toHaveLength(3);
+    expect(JSON.stringify(model.requests[1]?.messages)).toContain('Nobody has spoken for a few seconds');
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(model.requests).toHaveLength(3); // two nudges, then it stops
+    await call.close();
+  });
+
   it('ignores empty utterances and unknown languages', async () => {
     const model = new ScriptedModel([[text('Okay.')]]);
     const { call, channel } = session(model);

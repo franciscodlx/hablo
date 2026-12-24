@@ -38,6 +38,61 @@ describe('serverSentEvents', () => {
 });
 
 describe('MuseLanguageModel', () => {
+  it('gives up on a reply that never finishes, so a call is never left mute (ADR 0026)', async () => {
+    // A stream that sends nothing and never ends, until aborted.
+    const stalled = ((_url: string, init: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => {
+          reject(init.signal?.reason as Error);
+        });
+      })) as unknown as typeof fetch;
+    const model = new MuseLanguageModel(
+      {
+        baseUrl: 'https://api.meta.ai/v1',
+        apiKey: 'key',
+        model: 'muse-spark-1.3',
+        reasoningEffort: 'minimal',
+        maxCompletionTokens: 300,
+        timeoutMs: 30,
+      },
+      stalled,
+    );
+    await expect(collect(model.respond(request, new AbortController().signal))).rejects.toThrow();
+  });
+
+  it('drops a preamble chunk glued to the reply, and keeps a reply streamed word by word (ADR 0026)', async () => {
+    const stream = (chunks: readonly string[]) =>
+      (() =>
+        Promise.resolve(
+          new Response(
+            chunks
+              .map((content) => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`)
+              .join('') + 'data: [DONE]\n\n',
+            { status: 200 },
+          ),
+        )) as unknown as typeof fetch;
+    const settings = {
+      baseUrl: 'https://api.meta.ai/v1',
+      apiKey: 'key',
+      model: 'muse-spark-1.3',
+      reasoningEffort: 'minimal' as const,
+      maxCompletionTokens: 300,
+    };
+    const said = async (chunks: readonly string[]) =>
+      (
+        await collect(
+          new MuseLanguageModel(settings, stream(chunks)).respond(request, new AbortController().signal),
+        )
+      )
+        .map((event) => (event.type === 'text' ? event.delta : ''))
+        .join('');
+    expect(
+      await said(["She offered two times — I'll confirm with Ana.", 'Those might work. Could you hold?']),
+    ).toBe('Those might work. Could you hold?');
+    expect(await said(['Hola', ', soy', ' Hablo.'])).toBe('Hola, soy Hablo.');
+    expect(await said(['Thanks for waiting.'])).toBe('Thanks for waiting.');
+  });
+
   const request: LlmRequest = {
     system: 'be brief',
     messages: [

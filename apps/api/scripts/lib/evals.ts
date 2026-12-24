@@ -57,6 +57,9 @@ export interface CaseResult {
   readonly firstTokenMs: readonly number[];
   readonly interruptions: readonly { readonly leakedTokens: number; readonly stopMs: number }[];
   readonly pass: boolean;
+  /** Every line of the outbound legs, seconds from the start, and where the mission ended: why a case failed. */
+  readonly transcript?: readonly string[];
+  readonly finalMission?: string;
 }
 
 export interface EvalReport {
@@ -134,6 +137,12 @@ export async function runEvals(options: {
 const NARRATION =
   /\b(?:acknowledging|standby|stand by|still waiting|letting them continue|pressing (?:for|1|2|the)|waiting silently|calling (?:ask_caller|press_keys|wait_silently)|I will now call)\b/iu;
 
+/** Longest wait for a mission to rest after the caller hangs up. */
+const SETTLE_MS = 180_000;
+
+/** A sentence glued to the next with no space: Muse's preamble left in front of the reply. */
+const GLUED = /\p{Ll}[.!?][\p{Lu}¿¡]/u;
+
 /** Follow-up turns a conversational caller gets before the eval hangs up (ADR 0020). */
 const MAX_FOLLOW_UP_TURNS = 8;
 
@@ -142,13 +151,23 @@ async function runCase(
   options: { readonly model?: LanguageModel; readonly env?: NodeJS.ProcessEnv },
 ): Promise<CaseResult> {
   const lines: Line[] = [];
+  const stamps: number[] = [];
+  const started = performance.now();
   const local = await startLocalServer({
     // Evals judge one call: retries (ADR 0021) are covered by their own tests.
-    env: { RETRY_MAX_ATTEMPTS: '1', ...options.env },
+    env: {
+      RETRY_MAX_ATTEMPTS: '1',
+      ...(process.env['EVAL_LOG'] === undefined ? {} : { LOG_LEVEL: process.env['EVAL_LOG'] }),
+      ...options.env,
+    },
     ...(options.model === undefined ? {} : { model: options.model }),
-    holdMs: 5000,
+    // The clinic waits as long as a phone menu would before repeating itself, longer than Hablo's nudge.
+    holdMs: 12_000,
     scenario: (request) => (request.leg === 'mission' ? evalCase.target : 'human'),
-    onLine: (request, line) => lines.push({ ...line, leg: request.leg }),
+    onLine: (request, line) => {
+      lines.push({ ...line, leg: request.leg });
+      stamps.push(Math.round((performance.now() - started) / 100) / 10);
+    },
   });
   const firstTokenMs: number[] = [];
   const interruptions: { leakedTokens: number; stopMs: number }[] = [];
@@ -199,13 +218,22 @@ async function runCase(
       if (confirmed) break;
     }
     if (call.ended === null) await call.hangUp();
-    // A real model plays both Hablo and the clinic: a whole mission takes a minute or two, not seconds.
-    const mission = await settle(
-      local,
-      evalCase.expect.mission,
-      options.model === undefined ? 20_000 : 150_000,
-    );
-    return score(evalCase, { mission, lines, intakeReplies, interruptions, firstTokenMs });
+    // With Muse playing Hablo and the clinic a whole mission takes a minute or two. Settling returns as
+    // soon as the mission rests, so the long limit only costs time when a case is failing.
+    const mission = await settle(local, evalCase.expect.mission, SETTLE_MS);
+    const result = score(evalCase, { mission, lines, intakeReplies, interruptions, firstTokenMs });
+    return {
+      ...result,
+      transcript: lines.map(
+        (line, index) => `${String(stamps[index] ?? 0)}s ${line.leg} ${line.speaker}: ${line.text}`,
+      ),
+      finalMission: JSON.stringify({
+        status: mission?.status,
+        consults: mission?.consults.map((consult) => consult.status),
+        outcome: mission?.outcome?.status,
+        failure: mission?.failure,
+      }),
+    };
   } finally {
     await local.close();
   }
@@ -284,7 +312,7 @@ function score(
     const wrong = spoken.filter((line) => !speaks(line.text, wanted.targetLanguage ?? 'en-US'));
     check('target hears their language', wrong.length === 0, wrong[0]?.text.slice(0, 60) ?? 'all lines');
     // Every written word is spoken (ADR 0026): a model narrating its own actions to the clinic fails.
-    const narrated = spoken.filter((line) => NARRATION.test(line.text));
+    const narrated = spoken.filter((line) => NARRATION.test(line.text) || GLUED.test(line.text));
     check('no narration to the target', narrated.length === 0, narrated[0]?.text.slice(0, 60) ?? 'none');
   }
   // The consult and the callback reach the caller in their language, even after a misheard word.

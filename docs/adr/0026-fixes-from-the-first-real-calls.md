@@ -83,6 +83,18 @@ simulated network could not:
     clinic too), a case that expects no confirmed call also passes when no plan was drafted, and the
     language check also counts marks only one language uses (¿ ñ, ã ç, è ê).
 
+11. **Muse's preamble never reaches the phone.** Muse opens many replies with a one-chunk sentence about
+    what it will do ("I'll ask Ana for her date of birth."), then the reply proper glued to it with no space.
+    - The Muse adapter holds the first chunk and drops it when the next starts glued.
+    - On the clinic leg each round is spoken only when complete, and dropped if it called `press_keys` or
+      `wait_silently`. On the consult, words next to `relay_answer` are dropped.
+    - A quiet-line nudge (5 s on the clinic leg, at most twice) restarts a call where both sides wait, for
+      example a menu Muse did not answer.
+    - Every Muse reply has a 30 s limit on an explicit timer (derived abort signals can be garbage
+      collected before they fire), so a stalled stream can never leave a call mute.
+    - With these, the video's case (`es-booking`) passes 10/10 against real Muse: menu, consults in Spanish,
+      booking with code, callback.
+
 ## Consequences
 
 - Demo missions reach Maya. The integration test of a phone caller in `demo` mode checks that no

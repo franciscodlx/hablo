@@ -179,7 +179,7 @@ describe('ConsultBroker (ADR 0011)', () => {
     expect(await broker.answer('ms_1', 'February 1, 1960')).toBe(true);
     expect(model.requests[0]?.messages.at(-1)).toEqual({
       role: 'user',
-      text: '[Ana Ruiz answered your question "Date of birth?": February 1, 1960]',
+      text: '[Ana Ruiz answered your question "Date of birth?": February 1, 1960. Tell them now and carry on with the goal.]',
     });
     expect(channel.replies).toEqual(['Hello, this is Hablo. Thanks for waiting.']);
     expect(await broker.answer('ms_1', 'again')).toBe(false);

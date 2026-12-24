@@ -11,6 +11,8 @@ export interface MuseSettings {
   /** Voice needs a fast first token: Muse's default effort delays it by seconds. */
   readonly reasoningEffort: ReasoningEffort;
   readonly maxCompletionTokens: number;
+  /** Longest a whole reply may take; default 30 s. */
+  readonly timeoutMs?: number;
 }
 
 export class MuseError extends Error {
@@ -35,10 +37,17 @@ interface CompletionChunk {
   }[];
 }
 
+/** Longest a whole reply may take (first token to last). A spoken turn is a sentence or two. */
+const REPLY_TIMEOUT_MS = 30_000;
+
 /**
  * Meta Muse through its OpenAI-compatible Chat Completions API, streamed (ADR 0003).
  *
- * - Text arrives in `choices[0].delta.content` and is yielded immediately: it goes straight to TTS.
+ * - Text arrives in `choices[0].delta.content` and is yielded at once: it goes straight to TTS.
+ * - Muse may open a reply with a preamble, a whole sentence describing what it is about to do ("I'll ask
+ *   Ana for her date of birth."), sent as one chunk; the reply proper then starts glued to it, with no
+ *   space ("…fits.Those might work."). On a phone call that preamble would be spoken, so the first chunk is
+ *   held until the next one shows which it is (ADR 0026).
  * - Tool calls arrive in pieces (`delta.tool_calls` by `index`) and are yielded once the stream ends.
  * - `tool_choice` is left at its default (`auto`): Muse rejects other values.
  * - No retries: on a live call a retried answer arrives too late; the session apologizes instead.
@@ -50,6 +59,26 @@ export class MuseLanguageModel implements LanguageModel {
   ) {}
 
   async *respond(request: LlmRequest, signal: AbortSignal): AsyncIterable<LlmEvent> {
+    // A reply that never finishes must not leave a call mute (ADR 0026): the session apologizes instead.
+    // An explicit timer and controller, held for the whole reply: derived signals can be collected early.
+    const controller = new AbortController();
+    const forward = (): void => {
+      controller.abort(signal.reason);
+    };
+    if (signal.aborted) forward();
+    else signal.addEventListener('abort', forward, { once: true });
+    const timer = setTimeout(() => {
+      controller.abort(new Error('Muse reply timed out'));
+    }, this.settings.timeoutMs ?? REPLY_TIMEOUT_MS);
+    try {
+      yield* this.stream(request, controller.signal);
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', forward);
+    }
+  }
+
+  private async *stream(request: LlmRequest, signal: AbortSignal): AsyncIterable<LlmEvent> {
     const response = await this.fetchImpl(`${this.settings.baseUrl.replace(/\/+$/u, '')}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -65,12 +94,25 @@ export class MuseLanguageModel implements LanguageModel {
     }
 
     const pending = new Map<number, { id: string; name: string; arguments: string }>();
+    /** The first text chunk, until the second one says whether it was a preamble. */
+    let held: string | null = null;
+    let texts = 0;
     for await (const data of serverSentEvents(response.body)) {
       if (data === '[DONE]') break;
       const delta = parseChunk(data)?.choices?.[0]?.delta;
       if (delta === undefined) continue;
-      if (typeof delta.content === 'string' && delta.content !== '')
+      if (typeof delta.content === 'string' && delta.content !== '') {
+        texts += 1;
+        if (texts === 1) {
+          held = delta.content;
+          continue;
+        }
+        if (held !== null) {
+          if (!isPreamble(held, delta.content)) yield { type: 'text', delta: held };
+          held = null;
+        }
         yield { type: 'text', delta: delta.content };
+      }
       for (const call of delta.tool_calls ?? []) {
         const entry = pending.get(call.index) ?? { id: '', name: '', arguments: '' };
         entry.id ||= call.id ?? '';
@@ -79,6 +121,7 @@ export class MuseLanguageModel implements LanguageModel {
         pending.set(call.index, entry);
       }
     }
+    if (held !== null) yield { type: 'text', delta: held };
     for (const [index, call] of [...pending.entries()].sort(([a], [b]) => a - b)) {
       yield {
         type: 'tool-call',
@@ -143,4 +186,12 @@ function parseArguments(raw: string): Readonly<Record<string, unknown>> {
   } catch {
     return {};
   }
+}
+
+/**
+ * Whether Muse's first chunk was a preamble: a whole sentence, and the reply proper glued right after it
+ * without a space. A reply streamed word by word continues with a space or mid-word instead.
+ */
+export function isPreamble(first: string, next: string): boolean {
+  return /[.!?…]["»”']?$/u.test(first.trimEnd()) && first === first.trimEnd() && /^[\p{Lu}¿¡]/u.test(next);
 }

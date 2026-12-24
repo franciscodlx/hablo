@@ -43,6 +43,13 @@ mkdirSync(reports, { recursive: true });
 const stamp = report.at.replace(/[:.]/gu, '-');
 const name = `${stamp}-${muse ? 'muse' : 'rules'}`;
 writeFileSync(join(reports, `${name}.json`), `${JSON.stringify(report, null, 2)}\n`);
-writeFileSync(join(reports, `${name}.md`), table);
+const failures = report.cases
+  .filter((result) => !result.pass)
+  .map(
+    (result) =>
+      `\n## ${result.id}\n\nMission: ${result.finalMission ?? '?'}\n\n${(result.transcript ?? []).map((line) => `- ${line}`).join('\n')}\n`,
+  )
+  .join('');
+writeFileSync(join(reports, `${name}.md`), table + failures);
 console.log(`report: evals/reports/${name}.md`);
 process.exit(report.summary.passedCases === report.summary.cases ? 0 : 1);

@@ -57,6 +57,14 @@ export interface CallSessionOptions {
    * hold with narration; at most every `HOLD_REPLY_MS` Hablo says a fixed "still checking" line.
    */
   readonly holding?: () => Promise<boolean>;
+  /**
+   * Speak each model round only once it is complete, and drop its words when it called one of
+   * `silentTools` (ADR 0026). Muse writes narration ("pressed 1; waiting for the next menu") next to
+   * press_keys and wait_silently; on the clinic's leg that must never be heard.
+   */
+  readonly silentTools?: readonly string[];
+  /** Nobody spoke on the line for this long, and Hablo is not holding: Hablo picks the call back up. */
+  readonly quietNudgeMs?: number;
 }
 
 interface RunningTurn {
@@ -68,6 +76,11 @@ const DEFAULT_MAX_TOOL_ROUNDS = 4;
 /** Average text-to-speech pace, used only to let a goodbye finish before hanging up. */
 const SPOKEN_CHARS_PER_SECOND = 14;
 const MAX_GOODBYE_WAIT_MS = 6000;
+
+/** Quiet-line nudges in a row before Hablo stops (the other side never answers). */
+const MAX_NUDGES = 2;
+const QUIET_NOTE =
+  'Nobody has spoken for a few seconds. If a phone menu offered options, press the right key now. Otherwise speak: carry on with the goal, or wrap up if it is done.';
 
 /** Least time between two "still checking" lines while Hablo holds for the caller (ADR 0026). */
 const HOLD_REPLY_MS = 25_000;
@@ -103,6 +116,9 @@ export class CallSession {
   private ended = false;
   /** Model failures in a row: after `MAX_MODEL_FAILURES`, Hablo apologizes and hangs up. */
   private failuresInARow = 0;
+  private nudgeTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Nudges since the other side last spoke: at most `MAX_NUDGES`, so a dead line is not talked at forever. */
+  private nudges = 0;
   /** When Hablo last finished saying something (monotonic ms), for the hold line's pace. */
   private lastSpokeAt = Number.NEGATIVE_INFINITY;
   private pendingOpening: string | null = null;
@@ -166,6 +182,8 @@ export class CallSession {
     isNote = false,
   ): Promise<void> {
     if (this.ended) return;
+    this.clearNudge();
+    if (!isNote) this.nudges = 0;
     await this.stopCurrentTurn();
     const words = text.trim();
     if (words === '') return;
@@ -181,9 +199,40 @@ export class CallSession {
     if (sequence !== this.latestSpeech) return;
     if (!isNote && this.options.holding !== undefined && (await this.options.holding())) {
       this.holdReply();
+      this.armNudge();
       return;
     }
     await this.startTurn();
+    this.armNudge();
+  }
+
+  /**
+   * After a turn, wait for the other side. If nobody speaks for `quietNudgeMs` and Hablo is not holding
+   * for the caller, a note tells the model to carry on: two agents both waiting must not stall the call.
+   */
+  private armNudge(): void {
+    const ms = this.options.quietNudgeMs;
+    if (ms === undefined || this.ended || this.nudges >= MAX_NUDGES) return;
+    this.clearNudge();
+    const timer = setTimeout(() => {
+      void (async () => {
+        this.nudgeTimer = null;
+        if (this.ended) return;
+        if (this.options.holding !== undefined && (await this.options.holding())) {
+          this.armNudge();
+          return;
+        }
+        this.nudges += 1;
+        await this.onNote(QUIET_NOTE);
+      })();
+    }, ms);
+    timer.unref();
+    this.nudgeTimer = timer;
+  }
+
+  private clearNudge(): void {
+    if (this.nudgeTimer !== null) clearTimeout(this.nudgeTimer);
+    this.nudgeTimer = null;
   }
 
   /** On hold for the caller's answer: a fixed line now and then, never the model (ADR 0026). */
@@ -240,6 +289,7 @@ export class CallSession {
   /** The socket closed (caller hung up or Twilio ended the session). */
   async close(): Promise<void> {
     this.ended = true;
+    this.clearNudge();
     await this.stopCurrentTurn();
   }
 
@@ -371,14 +421,25 @@ export class CallSession {
         },
         signal,
       );
+      const whole = this.options.silentTools !== undefined;
       for await (const event of stream) {
         if (signal.aborted) break;
         if (event.type === 'text') {
           text += event.delta;
-          say(event.delta);
+          if (!whole) say(event.delta);
         } else {
           calls.push(event.call);
         }
+      }
+      if (whole && !signal.aborted && text !== '') {
+        const silent = calls.some((call) => this.options.silentTools?.includes(call.name) === true);
+        if (silent) {
+          this.options.logger.info(
+            { callSid: this.options.call.callSid, dropped: text.slice(0, 120) },
+            'words next to a silent tool not spoken',
+          );
+          text = '';
+        } else say(text);
       }
     } finally {
       // Unexecuted tool calls are dropped on abort: the history must never hold a call without its result.
@@ -390,6 +451,7 @@ export class CallSession {
 
   private async hangUp(reason: string, lastLine: string): Promise<void> {
     this.ended = true;
+    this.clearNudge();
     const wait =
       this.options.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     await wait(Math.min((lastLine.length / SPOKEN_CHARS_PER_SECOND) * 1000, MAX_GOODBYE_WAIT_MS));
