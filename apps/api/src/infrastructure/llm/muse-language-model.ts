@@ -121,7 +121,10 @@ export class MuseLanguageModel implements LanguageModel {
         pending.set(call.index, entry);
       }
     }
-    if (held !== null) yield { type: 'text', delta: held };
+    if (held !== null)
+      yield pending.size > 0
+        ? { type: 'text', delta: held, beforeTools: true }
+        : { type: 'text', delta: held };
     for (const [index, call] of [...pending.entries()].sort(([a], [b]) => a - b)) {
       yield {
         type: 'tool-call',

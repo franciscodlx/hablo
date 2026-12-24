@@ -128,10 +128,7 @@ describe('CallSession', () => {
 
   it('picks a quiet line back up when both sides wait, at most twice (ADR 0026)', async () => {
     const channel = new RecordingChannel();
-    const model = new ScriptedModel([
-      [text('Shall I book Tuesday at nine?')],
-      [text('Hello, are you there?')],
-    ]);
+    const model = new ScriptedModel([[text('Ok?')], [text('Hi?')]]);
     const call = new CallSession({
       call: { callSid: 'CA1', callerPhone: '+1', language: 'en-US', greeting: 'Hello.' },
       model,
@@ -144,12 +141,48 @@ describe('CallSession', () => {
       quietNudgeMs: 20,
     });
     await call.onCallerSpeech('Okay.');
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    // Each nudge waits 20 ms plus the time "Ok?" takes to be heard (~0.2 s).
+    await new Promise((resolve) => setTimeout(resolve, 700));
     expect(model.requests).toHaveLength(3);
     expect(JSON.stringify(model.requests[1]?.messages)).toContain('Nobody has spoken for a few seconds');
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    await new Promise((resolve) => setTimeout(resolve, 600));
     expect(model.requests).toHaveLength(3); // two nudges, then it stops
     await call.close();
+  });
+
+  it('does not speak a Muse preamble sent before a listed tool, and speaks it before others (ADR 0026)', async () => {
+    const preamble = (delta: string) => ({ type: 'text' as const, delta, beforeTools: true as const });
+    const draft: Tool = {
+      spec: { name: 'draft_mission', description: '', inputSchema: { type: 'object' } },
+      run: () => Promise.resolve({ content: 'drafted' }),
+    };
+    const lookup: Tool = {
+      spec: { name: 'lookup', description: '', inputSchema: { type: 'object' } },
+      run: () => Promise.resolve({ content: 'found' }),
+    };
+    const channel = new RecordingChannel();
+    const call = new CallSession({
+      call: { callSid: 'CA1', callerPhone: '+1', language: 'es-MX', greeting: 'Hola.' },
+      model: new ScriptedModel([
+        [preamble('Voy a preparar el resumen de tu llamada.'), tool('draft_mission', {})],
+        [text('Llamaré a la clínica Sunrise. ¿Hago la llamada?')],
+        [preamble('Un momento, lo busco.'), tool('lookup', {}, 'c2')],
+        [text('Listo.')],
+      ]),
+      tools: new ToolBox([draft, lookup]),
+      channel,
+      clock: new FixedClock(),
+      logger: silentLogger,
+      systemPrompt: () => 'p',
+      wait: instant,
+      preambleTools: ['draft_mission', 'confirm_mission'],
+    });
+    await call.onCallerSpeech('Llama a la clínica Sunrise', 'es-MX');
+    await call.onCallerSpeech('¿Y el teléfono?', 'es-MX');
+    expect(channel.replies).toEqual([
+      'Llamaré a la clínica Sunrise. ¿Hago la llamada?',
+      'Un momento, lo busco.Listo.',
+    ]);
   });
 
   it('ignores empty utterances and unknown languages', async () => {

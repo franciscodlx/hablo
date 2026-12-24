@@ -20,7 +20,13 @@ export interface LlmRequest {
 
 /** Streamed output: text deltas as they arrive, tool calls once complete. */
 export type LlmEvent =
-  { readonly type: 'text'; readonly delta: string } | { readonly type: 'tool-call'; readonly call: ToolCall };
+  | {
+      readonly type: 'text';
+      readonly delta: string;
+      /** The reply's only text, sent as one piece right before its tool calls: possibly a preamble. */
+      readonly beforeTools?: true;
+    }
+  | { readonly type: 'tool-call'; readonly call: ToolCall };
 
 export interface LanguageModel {
   /** Streams one reply. Must stop promptly (throwing or returning) when `signal` aborts. */

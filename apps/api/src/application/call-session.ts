@@ -63,7 +63,15 @@ export interface CallSessionOptions {
    * press_keys and wait_silently; on the clinic's leg that must never be heard.
    */
   readonly silentTools?: readonly string[];
-  /** Nobody spoke on the line for this long, and Hablo is not holding: Hablo picks the call back up. */
+  /**
+   * A reply whose only text came as one piece before a call to one of these tools is a preamble ("Voy a
+   * preparar el resumen de tu llamada."): not spoken (ADR 0026). No extra wait: the model held it anyway.
+   */
+  readonly preambleTools?: readonly string[];
+  /**
+   * Nobody spoke on the line for this long after Hablo's words had time to be heard, and Hablo is not
+   * holding: Hablo picks the call back up.
+   */
   readonly quietNudgeMs?: number;
 }
 
@@ -76,6 +84,9 @@ const DEFAULT_MAX_TOOL_ROUNDS = 4;
 /** Average text-to-speech pace, used only to let a goodbye finish before hanging up. */
 const SPOKEN_CHARS_PER_SECOND = 14;
 const MAX_GOODBYE_WAIT_MS = 6000;
+
+/** Longest a reply is assumed to take to speak, for the quiet-line nudge. */
+const MAX_HEARD_MS = 20_000;
 
 /** Quiet-line nudges in a row before Hablo stops (the other side never answers). */
 const MAX_NUDGES = 2;
@@ -119,6 +130,8 @@ export class CallSession {
   private nudgeTimer: ReturnType<typeof setTimeout> | null = null;
   /** Nudges since the other side last spoke: at most `MAX_NUDGES`, so a dead line is not talked at forever. */
   private nudges = 0;
+  /** Length of Hablo's last reply, to know when it has been heard (quiet-line nudge). */
+  private lastSpokenChars = 0;
   /** When Hablo last finished saying something (monotonic ms), for the hold line's pace. */
   private lastSpokeAt = Number.NEGATIVE_INFINITY;
   private pendingOpening: string | null = null;
@@ -211,8 +224,11 @@ export class CallSession {
    * for the caller, a note tells the model to carry on: two agents both waiting must not stall the call.
    */
   private armNudge(): void {
-    const ms = this.options.quietNudgeMs;
-    if (ms === undefined || this.ended || this.nudges >= MAX_NUDGES) return;
+    const base = this.options.quietNudgeMs;
+    if (base === undefined || this.ended || this.nudges >= MAX_NUDGES) return;
+    // Count from when Hablo's words have been heard, not from when they were written: a long sentence
+    // takes seconds to speak, and the other side's answer arrives only once they finish talking.
+    const ms = base + Math.min((this.lastSpokenChars / SPOKEN_CHARS_PER_SECOND) * 1000, MAX_HEARD_MS);
     this.clearNudge();
     const timer = setTimeout(() => {
       void (async () => {
@@ -327,6 +343,7 @@ export class CallSession {
       closed = true;
       // The turn's start is close enough for pacing the hold line, and reads the clock no extra time.
       this.lastSpokeAt = started;
+      this.lastSpokenChars = spoken.length;
       channel.speak('', { last: true, language: this.language });
       if (spoken.trim() !== '') this.options.onLine?.('hablo', spoken.trim());
     };
@@ -422,13 +439,30 @@ export class CallSession {
         signal,
       );
       const whole = this.options.silentTools !== undefined;
+      let preamble: string | null = null;
       for await (const event of stream) {
         if (signal.aborted) break;
         if (event.type === 'text') {
+          if (event.beforeTools === true && this.options.preambleTools !== undefined) {
+            preamble = event.delta;
+            continue;
+          }
           text += event.delta;
           if (!whole) say(event.delta);
         } else {
           calls.push(event.call);
+        }
+      }
+      if (preamble !== null && !signal.aborted) {
+        const dropped = calls.some((call) => this.options.preambleTools?.includes(call.name) === true);
+        if (dropped)
+          this.options.logger.info(
+            { callSid: this.options.call.callSid, dropped: preamble.slice(0, 120) },
+            'preamble not spoken',
+          );
+        else {
+          text += preamble;
+          if (!whole) say(preamble);
         }
       }
       if (whole && !signal.aborted && text !== '') {

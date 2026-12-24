@@ -63,7 +63,7 @@ export interface CallDeskDependencies {
   readonly onTurn?: (sample: TurnSample) => void;
   readonly onInterrupt?: () => void;
   readonly wait?: (ms: number) => Promise<void>;
-  /** The mission leg's quiet-line nudge (ADR 0026); default 5 s, like a phone menu repeating itself. */
+  /** The mission leg's quiet-line nudge after Hablo's words were heard (ADR 0026); default 8 s. */
   readonly quietNudgeMs?: number;
   /** `RECORD_CALLS` (ADR 0027): records every real leg except the demo receptionist's side. */
   readonly recorder?: CallRecorder;
@@ -410,11 +410,16 @@ export class CallDesk {
       endsOnGoodbye: leg === 'intake' || leg === 'consult' || leg === 'callback',
       ...(profile.holding === undefined ? {} : { holding: profile.holding }),
       ...(profile.leg === 'mission'
-        ? { silentTools: ['press_keys', 'wait_silently'], quietNudgeMs: this.deps.quietNudgeMs ?? 5000 }
+        ? {
+            silentTools: ['press_keys', 'wait_silently'],
+            preambleTools: ['report_outcome'],
+            quietNudgeMs: this.deps.quietNudgeMs ?? 8000,
+          }
         : {}),
-      // On the consult, Muse announces passing the answer on ("Te escucho — paso tu fecha a la clínica.")
-      // right before its goodbye: only the goodbye is said.
-      ...(profile.leg === 'consult' ? { silentTools: ['relay_answer'] } : {}),
+      // Preambles Muse sends before a tool (ADR 0026): "Voy a preparar el resumen de tu llamada." before
+      // the read-back, "Te escucho — paso tu fecha a la clínica." before the goodbye. Only the rest is said.
+      ...(profile.leg === 'intake' ? { preambleTools: ['draft_mission', 'confirm_mission'] } : {}),
+      ...(profile.leg === 'consult' ? { preambleTools: ['relay_answer'] } : {}),
       ...(this.deps.onTurn === undefined ? {} : { onTurn: this.deps.onTurn }),
       ...(this.deps.onInterrupt === undefined ? {} : { onInterrupt: this.deps.onInterrupt }),
       ...(this.deps.wait === undefined ? {} : { wait: this.deps.wait }),

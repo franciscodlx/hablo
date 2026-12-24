@@ -92,6 +92,12 @@ simulated network could not:
       example a menu Muse did not answer.
     - Every Muse reply has a 30 s limit on an explicit timer (derived abort signals can be garbage
       collected before they fire), so a stalled stream can never leave a call mute.
+    - The nudge counts from when Hablo's words have been heard (its length at 14 characters a second, plus
+      8 s), not from when they were written: on a real phone line a 5 s count fired while the clinic was
+      still answering ("Are you still there, Maya?").
+    - A preamble sent alone right before a tool is not spoken when the tool is in the leg's
+      `preambleTools`: `draft_mission`/`confirm_mission` on the intake, `relay_answer` on the consult,
+      `report_outcome` on the clinic leg. Real words next to other tools are kept.
     - With these, the video's case (`es-booking`) passes 10/10 against real Muse: menu, consults in Spanish,
       booking with code, callback.
 
