@@ -30,7 +30,9 @@ Track 1: The Voice AI Agent
 - **Have Hablo call you:** https://hablo.franciscodlx.dev → _Call me_ → your number and the access code
   **{{CALL_ME_CODE}}**.
 - **No phone needed:** https://hablo.franciscodlx.dev → _Call by typing_. The same agent, webhooks and
-  relay socket, in text; the consult and the callback ring the browser tab. A live view shows both phone
+  relay socket, in text; the consult and the callback ring the browser tab. Typed calls run on a
+  simulated phone network next to the real one, so try as often as you like: they never place a real
+  call. A live view shows both phone
   lines side by side. To see a retry, ask for **+1 415 555 0199**, the clinic's busy line: the first try
   is busy, and Hablo tries again a few seconds later. While it waits, **Call Hablo about this call**
   opens a new call as you: Hablo greets you with the pending call, and "cancel it" or "better tomorrow
@@ -141,7 +143,7 @@ open for the people we have in mind:
 - Safety by construction: an explicit fresh "yes" enforced in code, the AI disclosure fixed in code,
   signed webhooks and relay handshakes, sealed caller memory (HMAC-keyed, AES-GCM) that only verified
   callers can use or erase.
-- 242 API tests, Playwright + axe end to end on desktop and mobile (including a busy clinic that
+- 251 API tests, Playwright + axe end to end on desktop and mobile (including a busy clinic that
   Hablo tries again until it answers).
 
 ### What we learned

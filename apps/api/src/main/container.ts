@@ -20,6 +20,7 @@ import {
   type PlaceCallRequest,
 } from '../application/ports.js';
 import { summarizeMissions } from '../domain/insights.js';
+import { isTextClient } from '../domain/phone.js';
 import { LatencyWindow } from '../domain/latency.js';
 import { MuseLanguageModel } from '../infrastructure/llm/muse-language-model.js';
 import { RuleLanguageModel } from '../infrastructure/llm/rule-language-model.js';
@@ -57,6 +58,9 @@ export interface ContainerOverrides {
   readonly onSms?: (sms: SimulatedSms) => void;
   /** How long a simulated callee holds while Hablo is silent. */
   readonly holdMs?: number;
+  /** Stand-ins for Twilio REST in `demo`/`live` (tests): what would have left the server. */
+  readonly twilioCaller?: OutboundCaller;
+  readonly twilioMessenger?: Messenger;
 }
 
 export interface Container {
@@ -108,8 +112,9 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
     publicBaseUrl: config.PUBLIC_BASE_URL,
     ...(authToken === undefined ? {} : { authToken }),
   };
-  // Text calls from the browser need the simulated network: its consults and callbacks ring the browser.
-  const webPhone = config.OUTBOUND_MODE === 'simulated' ? new WebPhone(endpoint, log) : undefined;
+  // Calls by typing live on the simulated network in every mode that places calls (ADR 0025): their
+  // consults and callbacks ring the browser, and they never cost a real call.
+  const webPhone = config.OUTBOUND_MODE === 'off' ? undefined : new WebPhone(endpoint, log);
 
   const model =
     overrides.model ??
@@ -156,6 +161,7 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
         businessHours: config.OUTBOUND_BUSINESS_HOURS,
       },
       retry: config.retry,
+      textRetry: config.textRetry,
       from: config.TWILIO_PHONE_NUMBER ?? '+15550001111',
       answerUrl: outboundUrl(OUTBOUND_PATH),
       statusCallbackUrl: outboundUrl(OUTBOUND_STATUS_PATH),
@@ -300,7 +306,8 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
 
 /**
  * The phone line for the configured mode (ADR 0009): Twilio REST calls and SMS in `demo`/`live`,
- * the simulated phone network otherwise. SMS can be turned off (`SMS_ENABLED=false`).
+ * the simulated phone network otherwise. Calls by typing always take the simulated network (ADR 0025),
+ * so in `demo`/`live` both run side by side. SMS can be turned off (`SMS_ENABLED=false`).
  */
 function phoneLine(
   config: Config,
@@ -310,17 +317,6 @@ function phoneLine(
   webPhone: WebPhone | undefined,
   openCallee: SimulatedNetworkOptions['openCallee'],
 ): { readonly caller: OutboundCaller; readonly messenger: Messenger | undefined } {
-  if (
-    (config.OUTBOUND_MODE === 'demo' || config.OUTBOUND_MODE === 'live') &&
-    config.TWILIO_ACCOUNT_SID !== undefined &&
-    config.TWILIO_AUTH_TOKEN !== undefined
-  ) {
-    const credentials = { accountSid: config.TWILIO_ACCOUNT_SID, authToken: config.TWILIO_AUTH_TOKEN };
-    return {
-      caller: new TwilioRestCaller(credentials),
-      messenger: config.SMS_ENABLED ? new TwilioMessenger(credentials) : undefined,
-    };
-  }
   const network = new SimulatedPhoneNetwork({
     ...endpoint,
     openCallee,
@@ -331,7 +327,37 @@ function phoneLine(
     ...(overrides.onSms === undefined ? {} : { onSms: overrides.onSms }),
     ...(overrides.holdMs === undefined ? {} : { holdMs: overrides.holdMs }),
   });
+  if (
+    (config.OUTBOUND_MODE === 'demo' || config.OUTBOUND_MODE === 'live') &&
+    config.TWILIO_ACCOUNT_SID !== undefined &&
+    config.TWILIO_AUTH_TOKEN !== undefined
+  ) {
+    const credentials = { accountSid: config.TWILIO_ACCOUNT_SID, authToken: config.TWILIO_AUTH_TOKEN };
+    const twilio = overrides.twilioCaller ?? new TwilioRestCaller(credentials);
+    return {
+      caller: new TypedCallRouter(network, twilio),
+      messenger: config.SMS_ENABLED
+        ? (overrides.twilioMessenger ?? new TwilioMessenger(credentials))
+        : undefined,
+    };
+  }
   return { caller: network, messenger: config.SMS_ENABLED ? network : undefined };
+}
+
+/**
+ * Calls by typing take the simulated network, every other call goes out through Twilio (ADR 0025). A
+ * call by typing is flagged by the dispatcher (`simulated`), or rings a typing client (consult, callback).
+ */
+export class TypedCallRouter implements OutboundCaller {
+  constructor(
+    private readonly simulated: OutboundCaller,
+    private readonly twilio: OutboundCaller,
+  ) {}
+
+  placeCall(request: PlaceCallRequest): Promise<{ readonly callSid: string }> {
+    const typed = request.simulated === true || isTextClient(request.to);
+    return (typed ? this.simulated : this.twilio).placeCall(request);
+  }
 }
 
 /** The demo clinic's busy line (simulated network): busy on the first try of each mission (ADR 0021). */

@@ -1,5 +1,5 @@
 import { type Mission } from './mission.js';
-import { isHighRiskDestination } from './phone.js';
+import { isHabloClient, isHighRiskDestination, isTextClient } from './phone.js';
 
 /**
  * Who Hablo may dial (ADR 0009). Every outbound call costs money and reaches a real person, so the rules
@@ -9,6 +9,9 @@ import { isHighRiskDestination } from './phone.js';
  * - `demo`: every mission is dialed to the built-in demo receptionist, whatever the target.
  * - `live`: the real target, only in allowed country codes, never the caller or Hablo itself, and at
  *   most `dailyLimit` dials per caller per day.
+ *
+ * Calls by typing (ADR 0025) stay on the simulated network in every mode: their target is dialed as is,
+ * nothing leaves the server, and they count toward no limit.
  *
  * Production adds toll-fraud guards (ADR 0017): high-risk destinations are never dialed, `live` can be
  * reserved to trusted callers (everyone else reaches the demo receptionist), and a global daily cap
@@ -39,20 +42,24 @@ export interface DialUsage {
 export type DialDecision =
   { readonly ok: true; readonly to: string } | { readonly ok: false; readonly reason: string };
 
-/** A dial to the mission's target. `keepsHours`: it rings at the real place, so it keeps its hours. */
+/**
+ * A dial to the mission's target. `keepsHours`: it rings at the real place, so it keeps its hours.
+ * `simulated`: a call by typing, placed on the simulated phone network whatever the mode (ADR 0025).
+ */
 export type MissionDialDecision =
-  | { readonly ok: true; readonly to: string; readonly keepsHours: boolean }
+  | { readonly ok: true; readonly to: string; readonly keepsHours: boolean; readonly simulated?: true }
   | { readonly ok: false; readonly reason: string };
 
 export function decideDial(mission: Mission, rules: OutboundRules, usage: DialUsage): MissionDialDecision {
   if (mission.status !== 'confirmed' && mission.status !== 'scheduled')
     return { ok: false, reason: `mission is ${mission.status}` };
+  if (rules.mode === 'off') return { ok: false, reason: 'outbound calls are disabled' };
+  if (isTextClient(mission.requesterPhone))
+    return { ok: true, to: mission.targetPhone, keepsHours: false, simulated: true };
   const overGlobalCap = rules.globalDailyLimit !== undefined && usage.all >= rules.globalDailyLimit;
   if ((rules.mode === 'demo' || rules.mode === 'live') && overGlobalCap)
     return { ok: false, reason: 'global daily limit reached' };
   switch (rules.mode) {
-    case 'off':
-      return { ok: false, reason: 'outbound calls are disabled' };
     case 'simulated':
       return { ok: true, to: mission.targetPhone, keepsHours: false };
     case 'demo':
@@ -78,11 +85,12 @@ export function decideDial(mission: Mission, rules: OutboundRules, usage: DialUs
 
 /**
  * Whether the mission's calls ring at the real place, so they wait for its business hours (ADR 0021):
- * live calls of callers allowed to make them. Demo and simulated calls reach a receptionist that never
- * closes.
+ * live calls of callers allowed to make them. Demo, simulated and typed calls reach a receptionist that
+ * never closes.
  */
 export function keepsHours(mission: Mission, rules: OutboundRules): boolean {
   if (rules.mode !== 'live' || rules.businessHours === false) return false;
+  if (isTextClient(mission.requesterPhone)) return false;
   return rules.trustedCallers === undefined || rules.trustedCallers.includes(mission.requesterPhone);
 }
 
@@ -100,7 +108,7 @@ export function decideFollowUp(mission: Mission, rules: OutboundRules): DialDeci
   if (rules.mode === 'off') return { ok: false, reason: 'outbound calls are disabled' };
   const phone = mission.requesterPhone;
   // A full number, or a browser client Hablo issued (Voice JS SDK / text calls, ADR 0015).
-  if (!/^\+[1-9]\d{7,14}$/u.test(phone) && !/^client:hablo-web-[a-f0-9]{12}$/u.test(phone))
+  if (!/^\+[1-9]\d{7,14}$/u.test(phone) && !isHabloClient(phone))
     return { ok: false, reason: 'no callback number' };
   if (rules.habloNumbers.includes(mission.requesterPhone))
     return { ok: false, reason: 'the caller is Hablo itself' };

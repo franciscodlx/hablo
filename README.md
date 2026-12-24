@@ -19,7 +19,7 @@ powered by **Meta Muse**.
 people with speech or hearing difficulties, and anyone who dreads phone calls. Phone calls are still how
 most of the world gets things done, so they shouldn't be a barrier.
 
-> Status: **feature-complete (11 of 11)**: intake, outbound call, phone menus, live consult, result callback
+> Status: **feature-complete (12 of 12)**: intake, outbound call, phone menus, live consult, result callback
 > and SMS, a web app to try it (by typing, from the browser, or "call me") with a live view of every line,
 > a hardened production image with toll-fraud guards, memory for returning callers, evals, and calls
 > that span days (retries at business hours) that you can move or cancel by voice or by text. See
@@ -131,7 +131,8 @@ What works so far:
 - **A demo clinic to call** ([ADR 0010](docs/adr/0010-demo-receptionist.md)): Maya, of the fictional
   Sunrise Family Clinic, behind a phone menu, answers a second Twilio number in demo mode.
 - **Try it on the web** ([ADR 0015](docs/adr/0015-web-calls-and-call-me.md)): call by typing (no Twilio
-  needed; the consult and callback ring your tab), call from the browser with the Voice JS SDK, or have
+  needed, in every mode, [ADR 0025](docs/adr/0025-typed-calls-next-to-real-calls.md); the consult and
+  callback ring your tab), call from the browser with the Voice JS SDK, or have
   Hablo call your phone. A **live view** shows both phone lines side by side and the mission card as it
   happens ([ADR 0014](docs/adr/0014-live-view.md)). Accessible (WCAG 2.2 AA, checked with axe).
 - **Locked down**: signed webhooks and relay handshake, single-use session tickets, a concurrency cap and
@@ -249,7 +250,7 @@ deploy/                compose (hardened app + tunnel connector), deploy, contai
 
 ## Quality
 
-- 242 API tests (Vitest): domain, call session (barge-in, preemption, tool loops, quiet turns, keys, notes,
+- 251 API tests (Vitest): domain, call session (barge-in, preemption, tool loops, quiet turns, keys, notes,
   failures, time limit, lazy opening), tools, dispatcher and dial policy, consult broker, adapters (Muse,
   Twilio REST + SMS, SQLite), and full missions over HTTP + WebSocket through the simulated phone network:
   phone menu, live consult, unreachable caller, answering machines, busy, no-answer, SMS and callback;
@@ -288,6 +289,9 @@ deploy/                compose (hardened app + tunnel connector), deploy, contai
 11. ✅ **Rehearsal**: `pnpm preflight` (read-only checks of the deployment, server settings, Twilio account
     and Muse), `deploy --sync-env` refuses an `.env` production would not boot with, and
     [docs/REHEARSAL.md](docs/REHEARSAL.md) (dry run and troubleshooting).
+12. ✅ **Typed calls next to real calls**: calls by typing stay on the simulated network in every mode, so
+    one server in `demo` mode serves phone, browser and typed calls; typed calls never cost a real dial
+    ([ADR 0025](docs/adr/0025-typed-calls-next-to-real-calls.md)).
 
 ## License
 

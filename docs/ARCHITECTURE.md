@@ -96,9 +96,14 @@ a mission (`mission`, `consult`, `callback`, all on `/twilio/outbound?mission=�
   publishes SMS. `MemoryLiveFeed` keeps a bounded history and fans out.
 - `GET /api/live/:id/events?key=…` (SSE) with HMAC keys per conversation; `/api/live/latest` for the
   presenter.
-- `WebPhone` (simulated mode) gives each browser a `client:hablo-web-…` address: it dials the intake
-  through the real webhook and relay, and the simulated network hands the consult and callback legs to it
-  (`takeOver`). With Twilio, the Voice JS SDK does the same with real audio (`TwilioVoiceTokens`).
+- `WebPhone` gives each typing browser a `client:hablo-text-…` address: it dials the intake through the
+  real webhook and relay, and the simulated network hands the consult and callback legs to it
+  (`takeOver`). With Twilio, the Voice JS SDK does the same with real audio (`TwilioVoiceTokens`,
+  `client:hablo-web-…`).
+- Typed calls next to real calls (ADR 0025): in `demo`/`live`, `TypedCallRouter` sends typed missions
+  (`PlaceCallRequest.simulated`, from `decideDial`) and legs to typing clients to the simulated network,
+  and everything else to Twilio REST. `dialsSince` counts real dials only; typed retries keep simulated
+  waits (`Config.textRetry`).
 - `CallMe` places an outbound intake to a typed number (access code + rate limits).
 - `apps/web` (React 19 + Vite) folds the SSE events with a pure reducer (`lib/live.ts`) and renders the
   two lines and the mission card.

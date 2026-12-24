@@ -1,5 +1,5 @@
 import { rememberMission } from '../domain/caller-memory.js';
-import { maskPhone } from '../domain/phone.js';
+import { isTextClient, maskPhone } from '../domain/phone.js';
 import {
   attachOutboundCall,
   failMission,
@@ -34,6 +34,8 @@ export interface DispatchSettings {
   readonly rules: OutboundRules;
   /** Calls that span days (ADR 0021). */
   readonly retry: RetryRules;
+  /** Retry rules of calls by typing, on the simulated network (ADR 0025). Absent: `retry`. */
+  readonly textRetry?: RetryRules;
   /** Caller ID of outbound calls and SMS: Hablo's Twilio number. */
   readonly from: string;
   readonly answerUrl: (missionId: string, leg: OutboundLeg) => string;
@@ -102,7 +104,8 @@ export class MissionDispatcher {
     const chosen = mission.chosenAt === undefined ? null : new Date(mission.chosenAt);
     if (chosen !== null && chosen.getTime() > now.getTime())
       return this.schedule(mission, 'requested', chosen);
-    const opening = chosen === null ? planFirstCall(mission, now, settings.retry, decision.keepsHours) : null;
+    const opening =
+      chosen === null ? planFirstCall(mission, now, this.retryFor(mission), decision.keepsHours) : null;
     if (opening === 'too-late') {
       logger.info({ missionId: mission.id }, 'mission not dialed: closed beyond the horizon');
       await missions.save(failMission(mission, 'closed', now));
@@ -143,7 +146,7 @@ export class MissionDispatcher {
     const now = clock.now();
     if (mission.chosenAt !== undefined && Date.parse(mission.chosenAt) > now.getTime())
       return { at: new Date(mission.chosenAt), reason: 'requested' };
-    const opening = planFirstCall(mission, now, settings.retry, keepsHours(mission, settings.rules));
+    const opening = planFirstCall(mission, now, this.retryFor(mission), keepsHours(mission, settings.rules));
     return opening instanceof Date ? { at: opening, reason: 'closed' } : null;
   }
 
@@ -157,7 +160,7 @@ export class MissionDispatcher {
     const mission = await missions.findById(missionId);
     if (mission?.status !== 'calling') return mission;
     const now = clock.now();
-    const plan = planRetry(mission, reason, now, settings.retry, keepsHours(mission, settings.rules));
+    const plan = planRetry(mission, reason, now, this.retryFor(mission), keepsHours(mission, settings.rules));
     if (plan.retry) return this.schedule(mission, reason, plan.at);
     const failed = failMission(mission, reason, now);
     await missions.save(failed);
@@ -311,9 +314,15 @@ export class MissionDispatcher {
     await this.notify(missionId);
   }
 
+  private retryFor(mission: Mission): RetryRules {
+    const { settings } = this.deps;
+    return isTextClient(mission.requesterPhone) ? (settings.textRetry ?? settings.retry) : settings.retry;
+  }
+
   private place(mission: Mission, leg: OutboundLeg, to: string): Promise<{ readonly callSid: string }> {
     const { settings } = this.deps;
     return this.deps.caller.placeCall({
+      ...(isTextClient(mission.requesterPhone) ? { simulated: true as const } : {}),
       leg,
       to,
       from: settings.from,

@@ -38,6 +38,10 @@ confirmed _mission_, then makes the outbound call in the target's language and r
 - Preflight (ADR 0024): `pnpm preflight [--mode=demo] [--muse]` read-only checks (env, deployment, server
   settings via presenter key, Twilio account, Muse with `--muse` = tokens: only when the owner asks).
   `deploy --sync-env` runs `scripts/check-env.ts` first. Runbook: `docs/REHEARSAL.md`.
+- Typed calls next to real calls (ADR 0025): typing clients are `client:hablo-text-…` (`isTextClient`),
+  browser voice `client:hablo-web-…` (`isHabloClient` = both). In every mode typed missions stay on the
+  simulated network (`decideDial` → `simulated`, `TypedCallRouter` in `main/container.ts`), don't count
+  toward dial limits, and retry in seconds (`Config.textRetry`).
 - Submission (English): `docs/SUBMISSION.md` (Devpost text, placeholders `{{PHONE_NUMBER}}`, `{{CALL_ME_CODE}}`,
   `{{VIDEO_URL}}`), `docs/VIDEO.md` (script), `docs/architecture.svg/.png`, `pnpm screenshots` → `docs/screenshots/`.
 - Port 7310 (API), 7318 (container smoke). Secrets only in `.env` (gitignored): never print their values.

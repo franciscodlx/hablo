@@ -63,3 +63,20 @@ export function isHighRiskDestination(phone: string): boolean {
   if (phone.startsWith('+1') && HIGH_RISK_NANP.has(phone.slice(2, 5))) return true;
   return HIGH_RISK_PREFIXES.some((prefix) => phone.startsWith(prefix));
 }
+
+/**
+ * Browser clients Hablo issues, as Twilio `client:` addresses (ADR 0015): `hablo-web-…` for voice calls
+ * from the browser (Voice JS SDK), `hablo-text-…` for calls by typing. Hablo authenticates both, so neither
+ * can be spoofed.
+ */
+export function isHabloClient(address: string): boolean {
+  return /^client:hablo-(?:web|text)-[a-f0-9]{12}$/u.test(address);
+}
+
+/**
+ * A call by typing (ADR 0025). It lives on the simulated phone network in every mode: its mission, consult
+ * and callback never place a real call, so they cost nothing and count toward no dial limit.
+ */
+export function isTextClient(address: string): boolean {
+  return /^client:hablo-text-[a-f0-9]{12}$/u.test(address);
+}

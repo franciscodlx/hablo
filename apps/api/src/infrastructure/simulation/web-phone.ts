@@ -21,7 +21,7 @@ const PICK_UP: Readonly<Record<LanguageCode, string>> = {
 };
 
 /**
- * Phone calls in text from the browser (ADR 0015). Each web client is a `client:hablo-web-…` address on
+ * Phone calls in text from the browser (ADR 0015, 0025). Each web client is a `client:hablo-text-…` address on
  * the simulated phone network: it dials Hablo (intake) through the real webhook and relay socket, and
  * Hablo's consult and callback legs ring the same client, so the person in the browser answers them.
  * Replies reach the page through the live feed, not through this class.
@@ -45,7 +45,7 @@ export class WebPhone implements TextCalls {
     const again = continueFrom === undefined ? undefined : this.starters.get(continueFrom);
     if (continueFrom !== undefined && again === undefined) throw new Error('unknown conversation');
     if (again === undefined && this.clients.size >= this.maxClients) throw new Error('too many web clients');
-    const clientId = again ?? `hablo-web-${randomBytes(6).toString('hex')}`;
+    const clientId = again ?? `hablo-text-${randomBytes(6).toString('hex')}`;
     const client: Client = { language, lines: new Map(), createdAt: Date.now() };
     // Lines of the earlier call stay with the client: its callback may still ring.
     const previous = this.clients.get(clientId);

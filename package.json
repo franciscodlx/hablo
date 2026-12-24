@@ -24,6 +24,7 @@
     "demo": "pnpm --filter @hablo/api demo",
     "web": "pnpm --filter @hablo/web dev",
     "e2e": "playwright test",
+    "e2e:demo": "E2E_MODE=demo playwright test",
     "e2e:ui": "playwright test --ui",
     "preflight": "pnpm --filter @hablo/api preflight",
     "smoke": "pnpm --filter @hablo/api smoke",

@@ -48,7 +48,10 @@ export interface MissionRepository {
   findById(id: string): Promise<Mission | null>;
   findByCallSid(callSid: string): Promise<Mission | null>;
   recent(limit: number): Promise<readonly Mission[]>;
-  /** Outbound dials made for missions of this caller (`null`: of everyone) since `since` (ADR 0009, 0017). */
+  /**
+   * Real outbound dials made for missions of this caller (`null`: of everyone) since `since` (ADR 0009,
+   * 0017). Calls by typing are not counted: they never leave the server (ADR 0025).
+   */
   dialsSince(requesterPhone: string | null, since: Date): Promise<number>;
   /** Scheduled missions whose next try is at or before `now`, oldest first (ADR 0021). */
   dueBefore(now: Date): Promise<readonly Mission[]>;
@@ -108,6 +111,8 @@ export interface PlaceCallRequest {
   readonly timeLimitSeconds: number;
   /** Ask Twilio to tell humans from answering machines (`AnsweredBy`). */
   readonly machineDetection: boolean;
+  /** A call by typing (ADR 0025): placed on the simulated phone network whatever the mode. */
+  readonly simulated?: true;
 }
 
 /** Places outbound phone calls (Twilio REST in production, a simulated network locally). */

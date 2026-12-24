@@ -13,7 +13,7 @@ import {
   type TranscriptLine,
 } from '../../src/infrastructure/simulation/simulated-phone-network.js';
 import { twilioSignature } from '../../src/shared/twilio-signature.js';
-import { instant } from '../support/fakes.js';
+import { FakeCaller, instant } from '../support/fakes.js';
 
 type Line = TranscriptLine & { readonly leg: OutboundLeg };
 
@@ -410,5 +410,31 @@ describe('a returning caller (ADR 0019)', () => {
     });
     expect(again.twiml.greeting).not.toContain('de nuevo');
     await again.call.hangUp();
+  });
+});
+
+describe('demo mode with calls by typing next to real calls (ADR 0025)', () => {
+  it('sends a phone caller’s mission out through Twilio, to the demo receptionist number', async () => {
+    const twilio = new FakeCaller();
+    server = await startLocalServer({
+      wait: instant,
+      env: {
+        OUTBOUND_MODE: 'demo',
+        TWILIO_ACCOUNT_SID: `AC${'0'.repeat(32)}`,
+        TWILIO_PHONE_NUMBER: '+19789515418',
+        DEMO_RECEPTIONIST_NUMBER: '+19784044487',
+      },
+      twilioCaller: twilio,
+      twilioMessenger: { sendSms: () => Promise.resolve() },
+    });
+    await intake(server);
+    const deadline = Date.now() + 5000;
+    while (twilio.calls.length === 0 && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(twilio.calls).toHaveLength(1);
+    expect(twilio.calls[0]).toMatchObject({ leg: 'mission', to: '+19784044487', from: '+19789515418' });
+    expect(twilio.calls[0]).not.toHaveProperty('simulated');
+    const [mission] = await server.container.missions.recent(1);
+    expect(mission).toMatchObject({ status: 'calling', requesterPhone: '+525512345678', attempts: 1 });
   });
 });

@@ -2,6 +2,12 @@ import { defineConfig, devices } from '@playwright/test';
 
 const PORT = 7319;
 export const PRESENTER_KEY = 'e2e-presenter-key-123456';
+/**
+ * `E2E_MODE=demo` (`pnpm e2e:demo`) runs the same suite against a server in `demo` mode, as deployed
+ * (ADR 0025): calls by typing must keep working there without placing a single real call. The Twilio
+ * account is made up, so any call that tried to leave the server would fail the test.
+ */
+const DEMO = process.env['E2E_MODE'] === 'demo';
 
 /**
  * End to end against the real app (API + built web) with the simulated phone network, the offline rule
@@ -38,7 +44,14 @@ export default defineConfig({
       TWILIO_AUTH_TOKEN: 'e2e-auth-token',
       TWILIO_SIGNATURE: 'enforce',
       LLM_PROVIDER: 'rules',
-      OUTBOUND_MODE: 'simulated',
+      OUTBOUND_MODE: DEMO ? 'demo' : 'simulated',
+      ...(DEMO
+        ? {
+            TWILIO_ACCOUNT_SID: `AC${'0'.repeat(32)}`,
+            TWILIO_PHONE_NUMBER: '+15005550006',
+            DEMO_RECEPTIONIST_NUMBER: '+15005550007',
+          }
+        : {}),
       DATABASE_PATH: ':memory:',
       WEB_DIST: '../web/dist',
       PRESENTER_KEY,

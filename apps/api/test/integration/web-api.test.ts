@@ -3,7 +3,16 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { startLocalServer, type LocalServer } from '../../scripts/lib/local-server.js';
 import { type LiveEvent } from '../../src/application/live.js';
-import { instant } from '../support/fakes.js';
+import { type Messenger } from '../../src/application/ports.js';
+import { FakeCaller, instant } from '../support/fakes.js';
+
+class FakeSms implements Messenger {
+  readonly sent: string[] = [];
+  sendSms(message: { readonly to: string; readonly body: string }): Promise<void> {
+    this.sent.push(message.to);
+    return Promise.resolve();
+  }
+}
 
 let server: LocalServer | null = null;
 const streams: AbortController[] = [];
@@ -71,70 +80,102 @@ describe('web API (ADR 0014, 0015)', () => {
     await request(server.url).post('/api/call-me').send({}).expect(404);
   });
 
-  it('a text call from the browser runs the whole mission, and the browser answers its consult and callback', async () => {
-    server = await startLocalServer({ wait: instant, holdMs: 10_000 });
-    const local = server;
-    const started = await request(local.url).post('/api/text-calls').send({ language: 'es-MX' }).expect(201);
-    const { clientId, callSid, conversationId, liveKey } = started.body as {
-      clientId: string;
-      callSid: string;
-      conversationId: string;
-      liveKey: string;
-    };
-    expect(conversationId).toBe(callSid);
+  // In demo mode (ADR 0025) the same call by typing stays on the simulated network: Twilio places nothing.
+  const DEMO_ENV = {
+    OUTBOUND_MODE: 'demo',
+    TWILIO_ACCOUNT_SID: `AC${'0'.repeat(32)}`,
+    TWILIO_PHONE_NUMBER: '+19789515418',
+    DEMO_RECEPTIONIST_NUMBER: '+19784044487',
+  };
+  it.each([
+    ['simulated', {}],
+    ['demo', DEMO_ENV],
+  ])(
+    'a text call from the browser (%s mode) runs the whole mission, and the browser answers its consult and callback',
+    async (_mode, env) => {
+      const twilio = new FakeCaller();
+      const texts = new FakeSms();
+      server = await startLocalServer({
+        wait: instant,
+        holdMs: 10_000,
+        env,
+        twilioCaller: twilio,
+        twilioMessenger: texts,
+      });
+      const local = server;
+      expect((await request(local.url).get('/api/config').expect(200)).body).toMatchObject({
+        textCalls: true,
+      });
+      const started = await request(local.url)
+        .post('/api/text-calls')
+        .send({ language: 'es-MX' })
+        .expect(201);
+      const { clientId, callSid, conversationId, liveKey } = started.body as {
+        clientId: string;
+        callSid: string;
+        conversationId: string;
+        liveKey: string;
+      };
+      expect(conversationId).toBe(callSid);
 
-    const live = watch(`${local.url}/api/live/${conversationId}/events?key=${liveKey}`);
-    const say = (line: string, text: string) =>
-      request(local.url).post(`/api/text-calls/${clientId}/lines/${line}/say`).send({ text }).expect(202);
+      const live = watch(`${local.url}/api/live/${conversationId}/events?key=${liveKey}`);
+      const say = (line: string, text: string) =>
+        request(local.url).post(`/api/text-calls/${clientId}/lines/${line}/say`).send({ text }).expect(202);
 
-    await say(
-      callSid,
-      'Hola, soy Ana Ruiz. Llama a la clínica Sunrise al +1 415 555 0134 para una cita de chequeo.',
-    );
-    await live.until((events) =>
-      lines(events, 'intake').some((line) => line.text.includes('¿Hago la llamada?')),
-    );
-    await say(callSid, 'Sí');
-    await live.until((events) => lines(events, 'intake').some((line) => line.text.startsWith('Listo')));
-    await say(callSid, 'No, gracias');
+      await say(
+        callSid,
+        'Hola, soy Ana Ruiz. Llama a la clínica Sunrise al +1 415 555 0134 para una cita de chequeo.',
+      );
+      await live.until((events) =>
+        lines(events, 'intake').some((line) => line.text.includes('¿Hago la llamada?')),
+      );
+      await say(callSid, 'Sí');
+      await live.until((events) => lines(events, 'intake').some((line) => line.text.startsWith('Listo')));
+      await say(callSid, 'No, gracias');
 
-    // The clinic call runs on its own; the consult rings the browser client.
-    await live.until((events) =>
-      events.some((event) => event.type === 'call' && event.leg === 'consult' && event.state === 'started'),
-    );
-    const consult = live.events.find((event) => event.type === 'call' && event.leg === 'consult');
-    if (consult?.type !== 'call') throw new Error('no consult');
-    await live.until((events) =>
-      lines(events, 'consult').some((line) => line.text.includes('fecha de nacimiento')),
-    );
-    await say(consult.callSid, 'Nací el 1 de febrero de 1960.');
+      // The clinic call runs on its own; the consult rings the browser client.
+      await live.until((events) =>
+        events.some((event) => event.type === 'call' && event.leg === 'consult' && event.state === 'started'),
+      );
+      const consult = live.events.find((event) => event.type === 'call' && event.leg === 'consult');
+      if (consult?.type !== 'call') throw new Error('no consult');
+      await live.until((events) =>
+        lines(events, 'consult').some((line) => line.text.includes('fecha de nacimiento')),
+      );
+      await say(consult.callSid, 'Nací el 1 de febrero de 1960.');
 
-    await live.until((events) =>
-      events.some((event) => event.type === 'call' && event.leg === 'callback' && event.state === 'started'),
-    );
-    const callback = live.events.find((event) => event.type === 'call' && event.leg === 'callback');
-    if (callback?.type !== 'call') throw new Error('no callback');
-    await live.until((events) =>
-      lines(events, 'callback').some((line) => line.text.includes('¿Tienes alguna pregunta?')),
-    );
-    await say(callback.callSid, 'No, muchas gracias. Adiós.');
+      await live.until((events) =>
+        events.some(
+          (event) => event.type === 'call' && event.leg === 'callback' && event.state === 'started',
+        ),
+      );
+      const callback = live.events.find((event) => event.type === 'call' && event.leg === 'callback');
+      if (callback?.type !== 'call') throw new Error('no callback');
+      await live.until((events) =>
+        lines(events, 'callback').some((line) => line.text.includes('¿Tienes alguna pregunta?')),
+      );
+      await say(callback.callSid, 'No, muchas gracias. Adiós.');
 
-    await live.until((events) =>
-      events.some(
-        (event) => event.type === 'mission' && event.mission.status === 'completed' && event.mission.notified,
-      ),
-    );
-    const mission = [...live.events].reverse().find((event) => event.type === 'mission');
-    expect(mission?.type === 'mission' && mission.mission).toMatchObject({
-      status: 'completed',
-      targetPhone: '+14•••••0134',
-      outcome: { status: 'achieved' },
-      consults: [{ status: 'answered' }],
-    });
-    expect(JSON.stringify(live.events)).not.toContain('+525512345678');
-    expect(live.events.some((event) => event.type === 'sms')).toBe(false); // a web client gets no SMS
-    expect(lines(live.events, 'mission').map((line) => line.text)).toContain('1');
-  });
+      await live.until((events) =>
+        events.some(
+          (event) =>
+            event.type === 'mission' && event.mission.status === 'completed' && event.mission.notified,
+        ),
+      );
+      const mission = [...live.events].reverse().find((event) => event.type === 'mission');
+      expect(mission?.type === 'mission' && mission.mission).toMatchObject({
+        status: 'completed',
+        targetPhone: '+14•••••0134',
+        outcome: { status: 'achieved' },
+        consults: [{ status: 'answered' }],
+      });
+      expect(JSON.stringify(live.events)).not.toContain('+525512345678');
+      expect(live.events.some((event) => event.type === 'sms')).toBe(false); // a web client gets no SMS
+      expect(lines(live.events, 'mission').map((line) => line.text)).toContain('1');
+      expect(twilio.calls).toEqual([]);
+      expect(texts.sent).toEqual([]);
+    },
+  );
 
   it('protects the live view and the lines', async () => {
     server = await startLocalServer({ wait: instant });

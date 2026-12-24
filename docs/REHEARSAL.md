@@ -72,4 +72,5 @@ After changing them: `pnpm deploy:homelab --sync-env`, then `pnpm preflight` aga
 
 **Fallback that always works:** record the same story as a text call on the web, from the home page with
 _Call by typing_. Same agent, same webhooks and relay socket, and the consult and callback ring the tab.
+It works with the server in `demo` mode (ADR 0025) and never places a real call.
 For a retry on camera, ask for the clinic's busy line, `+1 415 555 0199`.

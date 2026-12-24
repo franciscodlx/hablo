@@ -117,6 +117,8 @@ export type Config = z.infer<typeof schema> & {
   readonly llm: 'muse' | 'rules';
   /** Retry rules resolved from the RETRY_* settings and the mode (ADR 0021). */
   readonly retry: RetryRules;
+  /** Calls by typing stay on the simulated network (ADR 0025): their tries come seconds apart. */
+  readonly textRetry: RetryRules;
 };
 
 export class ConfigError extends Error {
@@ -188,11 +190,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     if (retry.busySeconds < 300)
       problems.push('production with OUTBOUND_MODE=live requires RETRY_BUSY_SECONDS >= 300');
   }
+  const textRetry: RetryRules = simulated ? retry : { ...retry, afterSeconds: 30, busySeconds: 15 };
   if (config.PRESENTER_KEY !== undefined && config.PRESENTER_KEY.length < 16)
     problems.push('PRESENTER_KEY must have at least 16 characters');
   if (config.CALL_ME_CODE !== undefined && config.CALL_ME_CODE.length < 6)
     problems.push('CALL_ME_CODE must have at least 6 characters');
   if (problems.length > 0) throw new ConfigError(problems);
 
-  return { ...config, PUBLIC_BASE_URL: config.PUBLIC_BASE_URL.replace(/\/+$/u, ''), llm, retry };
+  return { ...config, PUBLIC_BASE_URL: config.PUBLIC_BASE_URL.replace(/\/+$/u, ''), llm, retry, textRetry };
 }

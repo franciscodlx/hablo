@@ -1,6 +1,6 @@
 import { type LanguageCode } from './language.js';
 import { type Mission } from './mission.js';
-import { isE164 } from './phone.js';
+import { isE164, isHabloClient } from './phone.js';
 
 /**
  * What Hablo remembers about a returning caller (ADR 0019): enough to save them time, nothing more.
@@ -54,10 +54,11 @@ export function callerIsVerified(call: {
 
 /**
  * Who may cancel or move their pending calls (ADR 0022): a verified number, or a browser client Hablo
- * itself issued (`client:hablo-web-…`, authenticated by Hablo, so it cannot be spoofed).
+ * itself issued (`client:hablo-web-…` or `client:hablo-text-…`, authenticated by Hablo, so it cannot be
+ * spoofed).
  */
 export function canManagePending(callerPhone: string, verified: boolean): boolean {
-  return verified || /^client:hablo-web-[a-f0-9]{12}$/u.test(callerPhone);
+  return verified || isHabloClient(callerPhone);
 }
 
 /** Adds a finished mission to the caller's profile (pure). Only finished missions teach anything. */

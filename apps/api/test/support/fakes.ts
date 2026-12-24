@@ -144,6 +144,7 @@ export class MemoryMissions implements MissionRepository {
         .filter(
           (m) =>
             (requesterPhone === null || m.requesterPhone === requesterPhone) &&
+            !m.requesterPhone.startsWith('client:hablo-text-') &&
             m.lastDialedAt !== null &&
             m.lastDialedAt >= since.toISOString(),
         )

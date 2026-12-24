@@ -70,11 +70,13 @@ export class SqliteMissionRepository implements MissionRepository {
     return Promise.resolve(rows.map(toMission));
   }
 
+  /** Real dials only: calls by typing never leave the server (ADR 0025). */
   dialsSince(requesterPhone: string | null, since: Date): Promise<number> {
     const row = this.db
       .prepare(
         `SELECT COALESCE(SUM(json_extract(payload, '$.attempts')), 0) AS dials FROM missions
          WHERE (? IS NULL OR json_extract(payload, '$.requesterPhone') = ?)
+           AND json_extract(payload, '$.requesterPhone') NOT LIKE 'client:hablo-text-%'
            AND json_extract(payload, '$.lastDialedAt') >= ?`,
       )
       .get(requesterPhone, requesterPhone, since.toISOString()) as { dials: number };
