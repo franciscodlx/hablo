@@ -1,5 +1,12 @@
 # Demo video — script and shot list (2:50)
 
+**Final cut:** https://youtu.be/Z8DCNDtBLmQ (2:50). One real call recorded on 2026-12-29: Amado asks in
+Spanish, Hablo books Tuesday 9:00 AM with Sunrise Family Clinic in English, asks him twice on a second
+line (the time, then his date of birth), and calls back with the result and a text. Call audio comes from
+the Twilio recordings (`RECORD_CALLS`), only pauses are cut, English subtitles sit in a side panel, and
+the caller's own number is muted and blurred. The memory scene below was left out of the final cut.
+The plan below was the starting script.
+
 Judges stop at 3:00 and want **a live call working in the first 10–15 seconds**. Everything below is a
 real call on real phones: no mock-ups, no sped-up audio. Narration (VO) is recorded separately and laid
 over; the call audio stays audible underneath, with the live view on screen as subtitles.
@@ -28,7 +35,7 @@ over; the call audio stays audible underneath, with the live view on screen as s
 | 1:35–2:00     | SMS notification on the phone; mission card turns ✅ _Achieved_ with chips _Tuesday 9:00 AM · SF-4821_.                                                                                  | Callback: _"Hola Ana, te llamo con el resultado… Quedó tu cita el martes a las 9."_                                                                                                                                                                                                                                                                                                                       |
 | 2:00–2:20     | Phone again (or web _Call me_).                                                                                                                                                          | Hablo: _"Hola de nuevo, Ana. Recuerdo tus llamadas recientes…"_ Ana: _"Llama otra vez a la clínica."_ Hablo: _"¿Hago la llamada?"_ Cut. **VO:** "It remembers only verified callers, says so, and forgets on request."                                                                                                                                                                                    |
 | 2:20–2:45     | Architecture diagram (`docs/architecture.png`), then 3 s each: a mission card _Waiting to try again · Next try_ (busy line `+1 415 555 0199`), evals table (`pnpm eval`), insights page. | **VO:** "One orchestrator, four call legs on ConversationRelay, Meta Muse as the brain. Busy or closed? It tries again at their business hours. Evals on every commit check the AI disclosure, both languages, barge-in and the first-word latency. And it won't be a toll-fraud tool: no premium numbers, real calls only for trusted callers."                                                          |
-| 2:45–2:55     | Home page with the number and _Call me_. End card: `hablo.franciscodlx.dev` · `{{PHONE_NUMBER}}` · github.com/franciscodlx/hablo                                                         | **VO:** "Hablo. Tell me what you need. I'll make the call. Try it: call the number on screen."                                                                                                                                                                                                                                                                                                            |
+| 2:45–2:55     | Home page with the number and _Call me_. End card: `hablo.franciscodlx.dev` · `+1 978 951 5418` · github.com/franciscodlx/hablo                                                          | **VO:** "Hablo. Tell me what you need. I'll make the call. Try it: call the number on screen."                                                                                                                                                                                                                                                                                                            |
 
 ## Editing checklist
 

@@ -1,8 +1,7 @@
 # Devpost submission — Hablo
 
-Copy each section into the matching Devpost field. Fill the three placeholders before submitting:
-`+1 978 951 5418` (Hablo's Twilio number), `HABLO2027` (the "call me" access code) and
-`{{VIDEO_URL}}` (the public YouTube video).
+Copy each section into the matching Devpost field. Hablo's number is `+1 978 951 5418`, the "call me"
+access code is `HABLO2027` and the demo video is https://youtu.be/Z8DCNDtBLmQ.
 
 ---
 
@@ -28,7 +27,7 @@ Track 1: The Voice AI Agent
   every mission goes to Sunrise Family Clinic, whatever number you give (a fictional clinic answered by Hablo's own demo
   receptionist), so no real business is ever called.
 - **Have Hablo call you:** https://hablo.franciscodlx.dev → _Call me_ → your number and the access code
-  **HABLO2027.
+  **HABLO2027**.
 - **No phone needed:** https://hablo.franciscodlx.dev → _Call by typing_. The same agent, webhooks and
   relay socket, in text; the consult and the callback ring the browser tab. Typed calls run on a
   simulated phone network next to the real one, so try as often as you like: they never place a real
@@ -38,6 +37,32 @@ Track 1: The Voice AI Agent
   opens a new call as you: Hablo greets you with the pending call, and "cancel it" or "better tomorrow
   at 9" does what it says.
 - Code: https://github.com/franciscodlx/hablo (MIT).
+
+### Replay the call from the video
+
+The video (https://youtu.be/Z8DCNDtBLmQ) is one real call. To make the same call yourself, about 5 minutes:
+
+1. Call **+1 978 951 5418** (or use _Call me_ on https://hablo.franciscodlx.dev with the code
+   **HABLO2027**). Hablo says it is an AI first.
+2. Say what you need, in Spanish or English:
+   - _"Soy Amado Hernández. Llama a la clínica Sunrise al +1 415 555 0134. Quiero una cita de chequeo la
+     próxima semana, de preferencia el martes en la mañana. Hablan inglés."_
+   - _"I'm Sam Lee. Please call Sunrise Family Clinic at +1 415 555 0134 to book a check-up next week,
+     Tuesday morning if possible."_
+3. If Hablo asks for a number for the clinic, type yours on the keypad and press **#**. If it asks about
+   costs or deposits, answer _"no"_.
+4. Hablo reads the plan back and asks _"¿Hago la llamada?" / "Shall I make the call?"_ Say **"Sí" /
+   "Yes"**, then **"No, eso es todo" / "No, that's all"**, and hang up.
+5. Hablo calls the demo clinic (it presses 1 in the menu and talks to Maya). You can follow both lines live
+   on the web page. About a minute later **your phone rings**: answer and **stay quiet** until Hablo asks
+   its question (_"9:00 or 11:30?"_), then answer (_"A las 9" / "At 9"_).
+6. It may ring once more for your **date of birth**; answer it the same way.
+7. Hablo calls you back with the booking (Tuesday 9:00 AM and a confirmation code) and texts it to you.
+
+Good to know: Hablo calls back only numbers in the US, Canada and Mexico (+1, +52); from anywhere else,
+use _Call by typing_ on the web page, which runs the same conversation with the clinic, the second-line
+question and the callback in the browser. Real calls have daily limits against abuse; if Hablo says it
+can't place the call right now, use _Call by typing_.
 
 ## About the project
 
@@ -175,4 +200,5 @@ cloudflare-tunnel, opentofu
 
 ## Video
 
-{{VIDEO_URL}}. Script in [VIDEO.md](VIDEO.md).
+https://youtu.be/Z8DCNDtBLmQ (2:50, one real call; only pauses are cut). Shot list in
+[VIDEO.md](VIDEO.md).

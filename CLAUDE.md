@@ -52,8 +52,8 @@ confirmed _mission_, then makes the outbound call in the target's language and r
 - Visual system (ADR 0028): tokens at the top of `apps/web/src/styles.css` (use them, no raw values);
   Atkinson Hyperlegible self-hosted; SVG icons in `components/Icon.tsx` (no emoji); `Conversation`
   `captions` prop = presenter stage. E2E axe waits for finite animations.
-- Submission (English): `docs/SUBMISSION.md` (Devpost text, placeholders `{{PHONE_NUMBER}}`, `{{CALL_ME_CODE}}`,
-  `{{VIDEO_URL}}`), `docs/VIDEO.md` (script), `docs/architecture.svg/.png`, `pnpm screenshots` → `docs/screenshots/`.
+- Submission (English): `docs/SUBMISSION.md` (Devpost text, filled in: number, "call me" code,
+  video https://youtu.be/Z8DCNDtBLmQ), `docs/VIDEO.md` (script), `docs/architecture.svg/.png`, `pnpm screenshots` → `docs/screenshots/`.
 - Port 7310 (API), 7318 (container smoke). Secrets only in `.env` (gitignored): never print their values.
 - ConversationRelay protocol reference: https://www.twilio.com/docs/voice/conversationrelay/websocket-messages
 - better-sqlite3 pinned to 12.4.1 (13.x crashes on Node 22.12).

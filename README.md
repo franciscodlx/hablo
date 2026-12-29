@@ -11,7 +11,7 @@ Built for the **Twilio Voice AI Hackathon — Track 1: The Voice AI Agent**, on 
 powered by **Meta Muse**.
 
 **Try it:** [hablo.franciscodlx.dev](https://hablo.franciscodlx.dev) (call by typing, no phone needed) ·
-**Demo video:** _coming soon_ · [Architecture](docs/ARCHITECTURE.md) · [Submission text](docs/SUBMISSION.md)
+**Demo video:** [https://youtu.be/Z8DCNDtBLmQ](https://youtu.be/Z8DCNDtBLmQ) · [Replay the demo call](docs/SUBMISSION.md#replay-the-call-from-the-video) · [Architecture](docs/ARCHITECTURE.md) · [Submission text](docs/SUBMISSION.md)
 
 ![Hablo asks the caller on a second line, in Spanish, while the English-speaking clinic holds](docs/screenshots/2-consult.png)
 
