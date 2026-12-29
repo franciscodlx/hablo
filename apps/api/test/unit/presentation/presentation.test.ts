@@ -50,6 +50,16 @@ describe('TwiML', () => {
     voice: undefined,
   };
 
+  it('lets nothing cut the greeting when Hablo calls its caller, and only long speech cut a reply (ADR 0026)', () => {
+    const plan = { kind: 'connect', ticket: 'abc', language: 'es-MX', greeting: 'Hola Ana' } as const;
+    const toCaller = answerTwiml({ ...plan, toCaller: true }, settings);
+    expect(toCaller).toContain('welcomeGreetingInterruptible="none"');
+    expect(toCaller).toContain('interruptSensitivity="low"');
+    const intake = answerTwiml(plan, settings);
+    expect(intake).toContain('welcomeGreetingInterruptible="speech"');
+    expect(intake).not.toContain('interruptSensitivity');
+  });
+
   it('connects the call to ConversationRelay with every language, keypad and the ticket', () => {
     const xml = answerTwiml(
       { kind: 'connect', ticket: 'abc', language: 'es-MX', greeting: "Hola, soy Hablo & 'tú'" },

@@ -46,8 +46,8 @@ const REPLY_TIMEOUT_MS = 30_000;
  * - Text arrives in `choices[0].delta.content` and is yielded at once: it goes straight to TTS.
  * - Muse may open a reply with a preamble, a whole sentence describing what it is about to do ("I'll ask
  *   Ana for her date of birth."), sent as one chunk; the reply proper then starts glued to it, with no
- *   space ("…fits.Those might work."). On a phone call that preamble would be spoken, so the first chunk is
- *   held until the next one shows which it is (ADR 0026).
+ *   space ("…fits.Those might work."), in the same chunk or the next. On a phone call that preamble would
+ *   be spoken, so the first sentence is held until what follows it shows which it is (ADR 0026).
  * - Tool calls arrive in pieces (`delta.tool_calls` by `index`) and are yielded once the stream ends.
  * - `tool_choice` is left at its default (`auto`): Muse rejects other values.
  * - No retries: on a live call a retried answer arrives too late; the session apologizes instead.
@@ -94,24 +94,26 @@ export class MuseLanguageModel implements LanguageModel {
     }
 
     const pending = new Map<number, { id: string; name: string; arguments: string }>();
-    /** The first text chunk, until the second one says whether it was a preamble. */
-    let held: string | null = null;
-    let texts = 0;
+    /**
+     * The reply's first sentence, held until what follows it shows whether it was a preamble (`null`
+     * once decided): Muse glues the reply proper to it without a space, in one chunk or across two.
+     */
+    let head: string | null = '';
     for await (const data of serverSentEvents(response.body)) {
       if (data === '[DONE]') break;
       const delta = parseChunk(data)?.choices?.[0]?.delta;
       if (delta === undefined) continue;
       if (typeof delta.content === 'string' && delta.content !== '') {
-        texts += 1;
-        if (texts === 1) {
-          held = delta.content;
+        if (head === null) {
+          yield { type: 'text', delta: delta.content };
           continue;
         }
-        if (held !== null) {
-          if (!isPreamble(held, delta.content)) yield { type: 'text', delta: held };
-          held = null;
-        }
-        yield { type: 'text', delta: delta.content };
+        head += delta.content;
+        const keepFrom = preambleEnd(head);
+        if (keepFrom === null && head.length < MAX_HEAD_CHARS) continue;
+        const kept = head.slice(keepFrom ?? 0);
+        head = null;
+        if (kept !== '') yield { type: 'text', delta: kept };
       }
       for (const call of delta.tool_calls ?? []) {
         const entry = pending.get(call.index) ?? { id: '', name: '', arguments: '' };
@@ -121,10 +123,10 @@ export class MuseLanguageModel implements LanguageModel {
         pending.set(call.index, entry);
       }
     }
-    if (held !== null)
+    if (head !== null && head !== '')
       yield pending.size > 0
-        ? { type: 'text', delta: held, beforeTools: true }
-        : { type: 'text', delta: held };
+        ? { type: 'text', delta: head, beforeTools: true }
+        : { type: 'text', delta: head };
     for (const [index, call] of [...pending.entries()].sort(([a], [b]) => a - b)) {
       yield {
         type: 'tool-call',
@@ -191,10 +193,17 @@ function parseArguments(raw: string): Readonly<Record<string, unknown>> {
   }
 }
 
+/** Longest first sentence held back while deciding whether it is a preamble. */
+const MAX_HEAD_CHARS = 400;
+
 /**
- * Whether Muse's first chunk was a preamble: a whole sentence, and the reply proper glued right after it
- * without a space. A reply streamed word by word continues with a space or mid-word instead.
+ * Where the reply proper starts in `text`, its opening so far: after a first sentence the reply is glued
+ * to without a space (a preamble, ADR 0026: "I'll check that detail with Marco.Thank you…"), or 0 when
+ * that sentence is followed by a space or anything else. `null`: the first sentence has not ended yet.
  */
-export function isPreamble(first: string, next: string): boolean {
-  return /[.!?…]["»”']?$/u.test(first.trimEnd()) && first === first.trimEnd() && /^[\p{Lu}¿¡]/u.test(next);
+export function preambleEnd(text: string): number | null {
+  const match = /[.!?…]["»”']?(?=[^])/u.exec(text);
+  if (match === null) return null;
+  const end = match.index + match[0].length;
+  return /^[\p{Lu}¿¡]/u.test(text.slice(end)) ? end : 0;
 }

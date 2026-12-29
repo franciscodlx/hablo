@@ -16,6 +16,12 @@ import { type CallerConsultant } from './tools/mission-tools.js';
 
 /** Least time between a settled consult and dialing the next one, so the caller's phone is free. */
 const CONSULT_GAP_MS = 12_000;
+/** Least time between the previous consult call hanging up and dialing the next one. */
+const LINE_CLEAR_MS = 6_000;
+/** While the previous consult call is still up, check this often whether it hung up… */
+const LINE_POLL_MS = 500;
+/** …for at most this many checks (20 s): a goodbye takes a few seconds. */
+const LINE_POLLS = 40;
 
 /**
  * Live consult (ADR 0011): while the target holds, Hablo calls the caller on a second line, asks the
@@ -27,6 +33,10 @@ export class ConsultBroker implements CallerConsultant {
   private readonly missionCalls = new Map<string, CallSession>();
   /** When each mission's last consult was settled (monotonic ms): the next one waits for the line to clear. */
   private readonly settledAt = new Map<string, number>();
+  /** Missions whose consult call is up right now: the caller's phone is busy. */
+  private readonly linesUp = new Set<string>();
+  /** When each mission's last consult call hung up (monotonic ms). */
+  private readonly hungUpAt = new Map<string, number>();
 
   constructor(
     private readonly deps: {
@@ -48,6 +58,16 @@ export class ConsultBroker implements CallerConsultant {
     this.missionCalls.delete(missionId);
   }
 
+  /** A consult call of `missionId` connected: the caller's phone is busy until `lineDown`. */
+  lineUp(missionId: string): void {
+    this.linesUp.add(missionId);
+  }
+
+  lineDown(missionId: string): void {
+    this.linesUp.delete(missionId);
+    this.hungUpAt.set(missionId, this.deps.clock.monotonicMs());
+  }
+
   async ask(missionId: string, question: string): Promise<string> {
     const { missions, dispatcher, clock } = this.deps;
     const mission = await missions.findById(missionId);
@@ -61,14 +81,19 @@ export class ConsultBroker implements CallerConsultant {
       throw error;
     }
     await missions.save(asking);
-    // A second call seconds after the first can hit voicemail while the phone is still hanging up
-    // (ADR 0026): give the line time to clear.
-    const last = this.settledAt.get(missionId);
-    const left = last === undefined ? 0 : CONSULT_GAP_MS - (clock.monotonicMs() - last);
-    if (left > 0)
-      await (this.deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))))(
-        left,
-      );
+    // A second call while the first is still saying goodbye, or seconds after it hung up, hits
+    // voicemail or a busy line (ADR 0026): wait for the first to end, then give the phone time to clear.
+    const wait = this.deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    for (let polls = 0; this.linesUp.has(missionId) && polls < LINE_POLLS; polls += 1)
+      await wait(LINE_POLL_MS);
+    const now = clock.monotonicMs();
+    const settled = this.settledAt.get(missionId);
+    const hungUp = this.hungUpAt.get(missionId);
+    const left = Math.max(
+      settled === undefined ? 0 : CONSULT_GAP_MS - (now - settled),
+      hungUp === undefined ? 0 : LINE_CLEAR_MS - (now - hungUp),
+    );
+    if (left > 0) await wait(left);
     const callSid = await dispatcher.placeFollowUp(asking, 'consult');
     if (callSid === null) {
       await missions.save(settleConsult(asking, null));

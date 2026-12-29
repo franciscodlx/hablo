@@ -165,11 +165,16 @@ describe('ConsultBroker (ADR 0011)', () => {
     expect(waits).toEqual([]); // the first consult dials at once
     // Calls to the caller ring longer than the business line (ADR 0026): 50 s, not the 20 s set here.
     expect(caller.calls[0]).toMatchObject({ leg: 'consult', machineDetection: false, timeoutSeconds: 50 });
+    broker.lineUp('ms_1');
     expect(await broker.answer('ms_1', 'February 1, 1960', 'CAout1')).toBe(true);
+    // Ana's first consult call is still saying goodbye when the next question comes (ADR 0026).
+    setTimeout(() => {
+      broker.lineDown('ms_1');
+    }, 0);
     await broker.ask('ms_1', 'Tuesday at 9 or at 11:30?');
-    // The second waits for Ana's phone to be free again (ADR 0026).
-    expect(waits).toHaveLength(1);
-    expect(waits[0]).toBeGreaterThan(11_000);
+    // The second waits for that call to hang up, then for her phone to be free again.
+    expect(waits.filter((ms) => ms === 500).length).toBeGreaterThan(0);
+    expect(waits.at(-1)).toBeGreaterThan(11_000);
     expect((await missions.findById('ms_1'))?.consults.at(-1)).toMatchObject({
       status: 'asked',
       callSid: 'CAout2',
@@ -343,6 +348,8 @@ describe('CallDesk · consult and callback legs', () => {
       language: 'es-MX',
       // Played the moment Ana picks up (ADR 0026).
       greeting: 'Hola Ana Ruiz, soy Hablo. Estoy en la llamada con Sunrise Clinic y necesitan un dato tuyo.',
+      // Her "¿Bueno?" must not cut the greeting or the question (ADR 0026).
+      toCaller: true,
     });
     const channel = new RecordingChannel();
     const opened = await front.open({ callSid: 'CAc', from: '+1', ticket: 'ticket-CAc' }, channel);

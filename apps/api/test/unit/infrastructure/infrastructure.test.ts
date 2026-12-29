@@ -91,6 +91,14 @@ describe('MuseLanguageModel', () => {
     ).toBe('Those might work. Could you hold?');
     expect(await said(['Hola', ', soy', ' Hablo.'])).toBe('Hola, soy Hablo.');
     expect(await said(['Thanks for waiting.'])).toBe('Thanks for waiting.');
+    // Glued inside one chunk, as on the call of 2026-12-29.
+    expect(await said(["I'll check that detail with Marco.Thank you for your help.", ' Goodbye.'])).toBe(
+      'Thank you for your help. Goodbye.',
+    );
+    expect(await said(['Voy a despedirme', ' y colgar.Gracias a usted.'])).toBe('Gracias a usted.');
+    // A first sentence followed by a space, a number or a lower-case word stays.
+    expect(await said(['Sure. ', 'Tuesday at 9.30 works.'])).toBe('Sure. Tuesday at 9.30 works.');
+    expect(await said(['At 9 a.m. it is.'])).toBe('At 9 a.m. it is.');
   });
 
   const request: LlmRequest = {
@@ -170,8 +178,8 @@ describe('MuseLanguageModel', () => {
     );
     const events: LlmEvent[] = await collect(model.respond(request, new AbortController().signal));
     expect(events).toEqual([
-      { type: 'text', delta: 'One ' },
-      { type: 'text', delta: 'moment.' },
+      // The first sentence is held until it is known not to be a preamble; here the stream ends first.
+      { type: 'text', delta: 'One moment.', beforeTools: true },
       { type: 'tool-call', call: { id: 'c1', name: 'end_call', arguments: { reason: 'done' } } },
       { type: 'tool-call', call: { id: 'call-1', name: 'set_language', arguments: {} } },
     ]);

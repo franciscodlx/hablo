@@ -156,6 +156,38 @@ describe('CallSession', () => {
     await call.close();
   });
 
+  it('goes on by itself once its greeting was heard, unless the caller spoke first (ADR 0026)', async () => {
+    const session = (model: ScriptedModel) =>
+      new CallSession({
+        // "Hi." takes ~0.2 s to be heard, then 20 ms more.
+        call: { callSid: 'CA1', callerPhone: '+1', language: 'es-MX', greeting: 'Hi.', greetingBy: 'relay' },
+        model,
+        tools: new ToolBox([]),
+        channel: new RecordingChannel(),
+        clock: new FixedClock(),
+        logger: silentLogger,
+        systemPrompt: () => 'p',
+        wait: instant,
+        quietNudgeMs: 5000,
+        afterGreetingMs: 20,
+        quietNote: 'Ask your question now.',
+      });
+    const silent = new ScriptedModel([[text('¿Las nueve o las once y media?')]]);
+    const quiet = session(silent);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(silent.requests).toHaveLength(1);
+    expect(JSON.stringify(silent.requests[0]?.messages)).toContain('Ask your question now.');
+    await quiet.close();
+
+    const spoken = new ScriptedModel([[text('Hola. ¿Las nueve o las once y media?')]]);
+    const answered = session(spoken);
+    await answered.onCallerSpeech('¿Bueno?');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(spoken.requests).toHaveLength(1);
+    expect(JSON.stringify(spoken.requests[0]?.messages)).not.toContain('Ask your question now.');
+    await answered.close();
+  });
+
   it('does not speak a Muse preamble sent before a listed tool, and speaks it before others (ADR 0026)', async () => {
     const preamble = (delta: string) => ({ type: 'text' as const, delta, beforeTools: true as const });
     const draft: Tool = {

@@ -65,6 +65,8 @@ export interface CallDeskDependencies {
   readonly wait?: (ms: number) => Promise<void>;
   /** The mission leg's quiet-line nudge after Hablo's words were heard (ADR 0026); default 8 s. */
   readonly quietNudgeMs?: number;
+  /** Consult and callback: Hablo goes on this long after its greeting was heard (ADR 0026); default 1.2 s. */
+  readonly afterGreetingMs?: number;
   /** `RECORD_CALLS` (ADR 0027): records every real leg except the demo receptionist's side. */
   readonly recorder?: CallRecorder;
 }
@@ -82,6 +84,13 @@ export interface IncomingCall {
 }
 
 /** How to answer a call: connect it to the relay, or end it with a short message (or none). */
+/** The consult line is quiet after Hablo's greeting or question (ADR 0026). */
+const CONSULT_QUIET_NOTE =
+  'The caller has picked up and heard your greeting but has not spoken. If you have not asked your question yet, ask it now in one short sentence. If you already asked, repeat it briefly.';
+/** The callback line is quiet after Hablo's greeting (ADR 0026). */
+const CALLBACK_QUIET_NOTE =
+  'The caller has picked up and heard your greeting but has not spoken. If you have not told them the result yet, tell it now. Otherwise ask briefly whether they have any question.';
+
 export type AnswerPlan =
   | {
       readonly kind: 'connect';
@@ -89,6 +98,12 @@ export type AnswerPlan =
       readonly language: LanguageCode;
       /** `welcomeGreeting` played by ConversationRelay on connect; `null` to wait for the other side. */
       readonly greeting: string | null;
+      /**
+       * Hablo is calling the person it works for (consult, callback). They answer with a reflexive
+       * "¿Bueno?" or "Hola" that used to cut Hablo off mid-sentence, so they heard nothing and hung up
+       * (ADR 0026): the greeting plays whole and only longer, confident speech interrupts.
+       */
+      readonly toCaller?: boolean;
     }
   | { readonly kind: 'busy'; readonly language: LanguageCode; readonly message: string }
   /** Leave a message after the beep, then hang up (a result callback that reached voicemail, ADR 0026). */
@@ -286,7 +301,13 @@ export class CallDesk {
         : call.leg === 'callback'
           ? callbackOpening(mission.requesterLanguage, mission)
           : null;
-    return this.connect(call.callSid, { kind: call.leg, missionId: mission.id }, language, greeting);
+    return this.connect(
+      call.callSid,
+      { kind: call.leg, missionId: mission.id },
+      language,
+      greeting,
+      call.leg !== 'mission',
+    );
   }
 
   /** Someone (usually Hablo itself, in demo mode) calls the demo receptionist's number. */
@@ -308,6 +329,7 @@ export class CallDesk {
     this.active.set(setup.callSid, { purpose, conversationId: profile.conversationId, leg: profile.leg });
     const session = this.session(setup.callSid, profile, channel);
     if (purpose.kind === 'mission') this.deps.broker?.attach(purpose.missionId, session);
+    if (purpose.kind === 'consult') this.deps.broker?.lineUp(purpose.missionId);
     this.publishCall(setup.callSid, profile.conversationId, profile.leg, 'started');
     this.record(setup.callSid, profile);
     return { ok: true, session, purpose };
@@ -374,6 +396,7 @@ export class CallDesk {
         await this.deps.dispatcher?.notify(purpose.missionId);
         return null;
       case 'consult':
+        this.deps.broker?.lineDown(purpose.missionId);
         await this.deps.broker?.unreachable(purpose.missionId, callSid);
         return null;
       case 'callback':
@@ -421,17 +444,28 @@ export class CallDesk {
       ...(profile.leg === 'mission'
         ? {
             silentTools: ['press_keys', 'wait_silently'],
-            preambleTools: ['report_outcome', 'set_language'],
+            preambleTools: ['report_outcome', 'set_language', 'end_call'],
             quietNudgeMs: this.deps.quietNudgeMs ?? 8000,
           }
         : {}),
       // Preambles Muse sends before a tool (ADR 0026): "Voy a preparar el resumen de tu llamada." before
       // the read-back, "Te escucho — paso tu fecha a la clínica." before the goodbye. Only the rest is said.
       ...(profile.leg === 'intake'
-        ? { preambleTools: ['draft_mission', 'confirm_mission', 'set_language'] }
+        ? { preambleTools: ['draft_mission', 'confirm_mission', 'set_language', 'end_call'] }
         : {}),
-      ...(profile.leg === 'consult' ? { preambleTools: ['relay_answer', 'set_language'] } : {}),
-      ...(profile.leg === 'callback' ? { preambleTools: ['set_language'] } : {}),
+      // end_call always asks for a goodbye in the next round, so a sentence before it is an announcement
+      // ("Confirmaré tu horario y colgaré.", 2026-12-29), never the goodbye itself.
+      ...(profile.leg === 'consult' ? { preambleTools: ['relay_answer', 'set_language', 'end_call'] } : {}),
+      ...(profile.leg === 'callback' ? { preambleTools: ['set_language', 'end_call'] } : {}),
+      // Hablo goes on by itself once its greeting has been heard (ADR 0026): what the person said over
+      // the greeting ("¿Bueno?") is not delivered, and waiting for more left the line silent.
+      ...(profile.leg === 'consult' || profile.leg === 'callback'
+        ? {
+            afterGreetingMs: this.deps.afterGreetingMs ?? 1200,
+            quietNudgeMs: this.deps.quietNudgeMs ?? 8000,
+            quietNote: profile.leg === 'consult' ? CONSULT_QUIET_NOTE : CALLBACK_QUIET_NOTE,
+          }
+        : {}),
       ...(this.deps.onTurn === undefined ? {} : { onTurn: this.deps.onTurn }),
       ...(this.deps.onInterrupt === undefined ? {} : { onInterrupt: this.deps.onInterrupt }),
       ...(this.deps.wait === undefined ? {} : { wait: this.deps.wait }),
@@ -443,8 +477,12 @@ export class CallDesk {
     purpose: SessionPurpose,
     language: LanguageCode,
     greeting: string | null,
+    toCaller = false,
   ): AnswerPlan {
-    return { kind: 'connect', ticket: this.deps.tickets.issue(callSid, purpose), language, greeting };
+    const ticket = this.deps.tickets.issue(callSid, purpose);
+    return toCaller
+      ? { kind: 'connect', ticket, language, greeting, toCaller }
+      : { kind: 'connect', ticket, language, greeting };
   }
 
   private publishCall(

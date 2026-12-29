@@ -107,6 +107,25 @@ simulated network could not:
     - With these, the video's case (`es-booking`) passes 10/10 against real Muse: menu, consults in Spanish,
       booking with code, callback.
 
+- Take of 2026-12-29: the consult rang and was answered, but the caller heard almost nothing and hung up
+  after 10 s; the clinic then asked for a date of birth nobody could give (`needs_caller`).
+  - The recording shows why: the caller said "¿Bueno?" while the greeting played and "Hola" while the
+    question played, and each cut Hablo off (`welcomeGreetingInterruptible="speech"`, default
+    `interruptSensitivity="high"`). They heard silence, said "Hola" again, and hung up.
+  - Calls to the caller now connect with `welcomeGreetingInterruptible="none"` and
+    `interruptSensitivity="low"`: the greeting plays whole, and only longer, confident speech cuts a
+    reply. What they say over the greeting is not delivered (`reportInputDuringAgentSpeech` defaults to
+    `none`), so Hablo goes on by itself 1.2 s after the greeting was heard: it asks the question
+    (consult) or tells the result (callback). A quiet line after that is nudged like the clinic's.
+  - A consult waits for the previous consult call to hang up, then 6 s more (and still 12 s after the
+    previous answer): the next question no longer races the last goodbye.
+  - Muse's preambles also come glued inside a single chunk ("I'll check that detail with
+    Marco.Thank you…"): the first sentence is held until what follows it is known, and dropped when the
+    reply is glued to it. A sentence right before `end_call` is dropped on every leg: `end_call` always
+    asks for a goodbye in the next round, so what came before is an announcement ("Confirmaré tu horario
+    y colgaré.").
+  - `es-booking` against real Muse: 10/10, two consults answered, achieved, no preamble spoken.
+
 ## Consequences
 
 - Demo missions reach Maya. The integration test of a phone caller in `demo` mode checks that no

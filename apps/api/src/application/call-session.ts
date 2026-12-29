@@ -73,6 +73,14 @@ export interface CallSessionOptions {
    * holding: Hablo picks the call back up.
    */
   readonly quietNudgeMs?: number;
+  /** What the quiet-line nudge tells the model; default: carry on with the goal (press a key, speak). */
+  readonly quietNote?: string;
+  /**
+   * With a greeting ConversationRelay plays (`greetingBy: 'relay'`): once it has had time to be heard
+   * and this much more passed with nobody speaking, Hablo goes on by itself (a quiet-line nudge). Speech
+   * over an uninterruptible greeting is not delivered, so waiting for the other side could last forever.
+   */
+  readonly afterGreetingMs?: number;
 }
 
 interface RunningTurn {
@@ -146,6 +154,10 @@ export class CallSession {
       this.transcript.addAssistant(options.call.greeting);
       // ConversationRelay speaks it, but it is still the first line the caller hears.
       options.onLine?.('hablo', options.call.greeting);
+      if (options.afterGreetingMs !== undefined && options.quietNudgeMs !== undefined) {
+        this.lastSpokenChars = options.call.greeting.length;
+        this.armNudge(options.afterGreetingMs);
+      }
     }
   }
 
@@ -226,8 +238,8 @@ export class CallSession {
    * After a turn, wait for the other side. If nobody speaks for `quietNudgeMs` and Hablo is not holding
    * for the caller, a note tells the model to carry on: two agents both waiting must not stall the call.
    */
-  private armNudge(): void {
-    const base = this.options.quietNudgeMs;
+  private armNudge(firstBase?: number): void {
+    const base = firstBase ?? this.options.quietNudgeMs;
     if (base === undefined || this.ended || this.nudges >= MAX_NUDGES) return;
     // Count from when Hablo's words have been heard, not from when they were written: a long sentence
     // takes seconds to speak, and the other side's answer arrives only once they finish talking.
@@ -242,7 +254,7 @@ export class CallSession {
           return;
         }
         this.nudges += 1;
-        await this.onNote(QUIET_NOTE);
+        await this.onNote(this.options.quietNote ?? QUIET_NOTE);
       })();
     }, ms);
     timer.unref();

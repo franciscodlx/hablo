@@ -39,7 +39,8 @@ export function answerTwiml(plan: AnswerPlan, settings: RelayTwimlSettings): str
   const relay = attributes({
     url: settings.relayUrl,
     welcomeGreeting: plan.greeting ?? undefined,
-    welcomeGreetingInterruptible: 'speech',
+    welcomeGreetingInterruptible: plan.toCaller === true ? 'none' : 'speech',
+    interruptSensitivity: plan.toCaller === true ? 'low' : undefined,
     language: plan.language,
     ttsLanguage: plan.language,
     transcriptionLanguage: settings.transcriptionLanguage === 'multi' ? 'multi' : plan.language,
