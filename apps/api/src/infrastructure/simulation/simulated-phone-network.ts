@@ -142,22 +142,35 @@ export class SimulatedPhoneNetwork implements OutboundCaller, Messenger {
     });
     if (twiml !== null) {
       const adopted = this.options.takeOver?.(request, call) ?? null;
-      await (adopted ?? this.converse(request, call, maxTurns));
+      await (adopted ?? this.converse(request, call, maxTurns, twiml.greeting));
       await call.hangUp();
     }
     await this.status(request, callSid, 'completed', Math.round((performance.now() - started) / 1000));
   }
 
   /** Relays words and keys between Hablo (over the socket) and the in-process callee until one hangs up. */
-  private async converse(request: PlaceCallRequest, call: SimulatedCall, maxTurns: number): Promise<void> {
+  private async converse(
+    request: PlaceCallRequest,
+    call: SimulatedCall,
+    maxTurns: number,
+    /** Hablo's welcome greeting, played on pick-up (the consult and the callback, ADR 0026). */
+    greeting = '',
+  ): Promise<void> {
     const channel = new CalleeChannel();
     const callee = await this.options.openCallee(channel, request);
     const line = (speaker: TranscriptLine['speaker'], text: string): void => {
       this.options.onLine?.(request, { speaker, text });
     };
 
-    // The callee picks up and speaks first (its greeting or phone menu).
+    // The callee picks up and speaks first (its greeting or phone menu), unless Hablo greets them first:
+    // then they answer what they heard.
     let calleeWords = callee.messages[0]?.role === 'assistant' ? callee.messages[0].text : 'Hello?';
+    if (greeting !== '') {
+      line('hablo', greeting);
+      calleeWords = await channel.reply(async () => {
+        await callee.onCallerSpeech(greeting);
+      });
+    }
     for (let turn = 0; turn < maxTurns; turn += 1) {
       line('callee', calleeWords);
       const heard = await this.hearHablo(call, () => call.say(calleeWords));

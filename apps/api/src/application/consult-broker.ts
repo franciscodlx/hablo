@@ -14,6 +14,9 @@ import { type Clock, type Logger, type MissionRepository } from './ports.js';
 import { type Tool, type ToolOutcome } from './tools/tool.js';
 import { type CallerConsultant } from './tools/mission-tools.js';
 
+/** Least time between a settled consult and dialing the next one, so the caller's phone is free. */
+const CONSULT_GAP_MS = 12_000;
+
 /**
  * Live consult (ADR 0011): while the target holds, Hablo calls the caller on a second line, asks the
  * question in the caller's language, and the answer flows back into the mission call as a note.
@@ -22,6 +25,8 @@ import { type CallerConsultant } from './tools/mission-tools.js';
  */
 export class ConsultBroker implements CallerConsultant {
   private readonly missionCalls = new Map<string, CallSession>();
+  /** When each mission's last consult was settled (monotonic ms): the next one waits for the line to clear. */
+  private readonly settledAt = new Map<string, number>();
 
   constructor(
     private readonly deps: {
@@ -29,6 +34,8 @@ export class ConsultBroker implements CallerConsultant {
       readonly dispatcher: MissionDispatcher;
       readonly clock: Clock;
       readonly logger: Logger;
+      /** Waits before dialing a second consult; injected to keep tests instant. */
+      readonly wait?: (ms: number) => Promise<void>;
     },
   ) {}
 
@@ -54,6 +61,14 @@ export class ConsultBroker implements CallerConsultant {
       throw error;
     }
     await missions.save(asking);
+    // A second call seconds after the first can hit voicemail while the phone is still hanging up
+    // (ADR 0026): give the line time to clear.
+    const last = this.settledAt.get(missionId);
+    const left = last === undefined ? 0 : CONSULT_GAP_MS - (clock.monotonicMs() - last);
+    if (left > 0)
+      await (this.deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))))(
+        left,
+      );
     const callSid = await dispatcher.placeFollowUp(asking, 'consult');
     if (callSid === null) {
       await missions.save(settleConsult(asking, null));
@@ -72,6 +87,7 @@ export class ConsultBroker implements CallerConsultant {
     const open = mission === null ? null : openConsult(mission);
     if (mission === null || open === null || !consultCallMatches(open, callSid)) return false;
     await this.deps.missions.save(settleConsult(mission, answer));
+    this.settledAt.set(missionId, this.deps.clock.monotonicMs());
     const name = mission.requesterName ?? 'The caller';
     await this.deliver(
       missionId,
@@ -89,6 +105,7 @@ export class ConsultBroker implements CallerConsultant {
     const open = mission === null ? null : openConsult(mission);
     if (mission === null || open === null || !consultCallMatches(open, callSid)) return;
     await this.deps.missions.save(settleConsult(mission, null));
+    this.settledAt.set(missionId, this.deps.clock.monotonicMs());
     const name = mission.requesterName ?? 'The caller';
     await this.deliver(
       missionId,

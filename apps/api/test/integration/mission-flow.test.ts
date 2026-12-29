@@ -118,12 +118,14 @@ describe('a whole mission through the simulated phone network', () => {
     );
 
     // The live consult, in Spanish, while the clinic holds (ADR 0011).
+    // Hablo speaks first, the moment Ana picks up (ADR 0026), then asks once she answers.
     const consult = of(lines, 'consult');
-    expect(consult[0]).toMatchObject({ speaker: 'callee', text: '¿Bueno?' });
-    expect(consult[1]?.text).toMatch(
-      /^Hola Ana Ruiz, soy Hablo\. Estoy en la llamada con .+ ¿Cuál es tu fecha de nacimiento\?$/u,
+    expect(consult[0]).toMatchObject({ speaker: 'hablo' });
+    expect(consult[0]?.text).toMatch(
+      /^Hola Ana Ruiz, soy Hablo\. Estoy en la llamada con .+ necesitan un dato tuyo\.$/u,
     );
-    expect(consult[2]).toMatchObject({ speaker: 'callee', text: 'Nací el 1 de febrero de 1960.' });
+    expect(consult.map((line) => line.text)).toContain('¿Cuál es tu fecha de nacimiento?');
+    expect(consult.map((line) => line.text)).toContain('Nací el 1 de febrero de 1960.');
 
     // The result: SMS and callback in Spanish (ADR 0012).
     expect(sms).toEqual([
@@ -134,8 +136,12 @@ describe('a whole mission through the simulated phone network', () => {
       },
     ]);
     const callback = of(lines, 'callback');
-    expect(callback[1]?.text).toMatch(
-      /^Hola Ana Ruiz, soy Hablo, te llamo con el resultado de tu llamada a la clínica Sunrise\. Quedó tu cita/u,
+    expect(callback[0]).toMatchObject({
+      speaker: 'hablo',
+      text: 'Hola Ana Ruiz, soy Hablo, te llamo con el resultado de tu llamada a la clínica Sunrise.',
+    });
+    expect(callback.some((line) => line.speaker === 'hablo' && line.text.startsWith('Quedó tu cita'))).toBe(
+      true,
     );
   });
 
@@ -166,9 +172,11 @@ describe('a whole mission through the simulated phone network', () => {
     expect(sms[0]?.body).toBe(
       'Hablo: no pude completar tu llamada a la clínica Sunrise: entró el buzón de voz. Llámame de nuevo para reintentar.',
     );
-    expect(of(lines, 'callback')[1]?.text).toMatch(
-      /Lo siento, no pude completarla: entró el buzón de voz\./u,
-    );
+    expect(
+      of(lines, 'callback')
+        .map((line) => line.text)
+        .join(' '),
+    ).toMatch(/Lo siento, no pude completarla: entró el buzón de voz\./u);
   });
 
   it.each([

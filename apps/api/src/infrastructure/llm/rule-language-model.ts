@@ -400,7 +400,9 @@ function callbackRules(request: LlmRequest): LlmEvent[] {
   const last = lastWords(request);
   const spanish = request.system.includes('Speak Spanish');
   if (last.role === 'tool') return [];
-  const reported = request.messages.some((message) => message.role === 'assistant' && message.text !== '');
+  // The opening is played on pick-up (ADR 0026) and is the first assistant line: the result comes after it.
+  const reported =
+    request.messages.filter((message) => message.role === 'assistant' && message.text !== '').length > 1;
   if (!reported) {
     const result =
       /^Say this first: (.+)$/mu.exec(request.system)?.[1] ??

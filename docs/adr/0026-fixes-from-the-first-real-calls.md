@@ -99,6 +99,11 @@ simulated network could not:
     - A preamble sent alone right before a tool is not spoken when the tool is in the leg's
       `preambleTools`: `draft_mission`/`confirm_mission` on the intake, `relay_answer` on the consult,
       `report_outcome` on the clinic leg. Real words next to other tools are kept.
+    - Calls to the caller (consult, callback) speak first, the moment they pick up: waiting for their
+      "¿Bueno?" left a callback silent when the line did not carry it. They also ring at least 50 s (an
+      international call only starts ringing seconds after the dial; 25 s gave a consult "no-answer").
+    - A second consult waits until 12 s after the first was settled: dialed seconds after the caller hung
+      up, it went straight to their voicemail.
     - With these, the video's case (`es-booking`) passes 10/10 against real Muse: menu, consults in Spanish,
       booking with code, callback.
 

@@ -284,11 +284,17 @@ describe('RuleLanguageModel · consult, callback and simulated caller (English)'
       now,
     );
     const system = callbackPrompt(done, now);
-    expect(spoken(await run(system, [{ role: 'user', text: 'Hello?' }]))).toBe(
+    // The opening is played on pick-up (ADR 0026): the result follows the caller's first words.
+    const opening = {
+      role: 'assistant' as const,
+      text: 'Hi, this is Hablo, calling you back.',
+      toolCalls: [],
+    };
+    expect(spoken(await run(system, [opening, { role: 'user', text: 'Hello?' }]))).toBe(
       'Booked Tuesday. Any questions?',
     );
     const reported = { role: 'assistant' as const, text: 'Booked Tuesday.', toolCalls: [] };
-    expect(spoken(await run(system, [reported, { role: 'user', text: 'No, thanks' }]))).toBe(
+    expect(spoken(await run(system, [opening, reported, { role: 'user', text: 'No, thanks' }]))).toBe(
       'My pleasure. Goodbye!',
     );
     expect(await run(system, [{ role: 'tool', callId: 'c', name: 'end_call', content: 'ok' }])).toEqual([]);

@@ -107,8 +107,18 @@ function harness(rules: Partial<OutboundRules> = {}) {
       machineDetection: true,
     },
   });
-  const broker = new ConsultBroker({ missions, dispatcher, clock, logger: silentLogger });
-  return { missions, caller, messenger, dispatcher, broker };
+  const waits: number[] = [];
+  const broker = new ConsultBroker({
+    missions,
+    dispatcher,
+    clock,
+    logger: silentLogger,
+    wait: (ms) => {
+      waits.push(ms);
+      return Promise.resolve();
+    },
+  });
+  return { missions, caller, messenger, dispatcher, broker, waits };
 }
 
 function missionSession(model: ScriptedModel) {
@@ -149,12 +159,17 @@ describe('ConsultBroker (ADR 0011)', () => {
   });
 
   it('ties each question to its consult call: an earlier call ending leaves a newer question alone (ADR 0026)', async () => {
-    const { missions, caller, broker } = harness();
+    const { missions, caller, broker, waits } = harness();
     await missions.save(calling);
     await broker.ask('ms_1', 'Date of birth?');
-    expect(caller.calls[0]).toMatchObject({ leg: 'consult', machineDetection: false });
+    expect(waits).toEqual([]); // the first consult dials at once
+    // Calls to the caller ring longer than the business line (ADR 0026): 50 s, not the 20 s set here.
+    expect(caller.calls[0]).toMatchObject({ leg: 'consult', machineDetection: false, timeoutSeconds: 50 });
     expect(await broker.answer('ms_1', 'February 1, 1960', 'CAout1')).toBe(true);
     await broker.ask('ms_1', 'Tuesday at 9 or at 11:30?');
+    // The second waits for Ana's phone to be free again (ADR 0026).
+    expect(waits).toHaveLength(1);
+    expect(waits[0]).toBeGreaterThan(11_000);
     expect((await missions.findById('ms_1'))?.consults.at(-1)).toMatchObject({
       status: 'asked',
       callSid: 'CAout2',
@@ -326,15 +341,14 @@ describe('CallDesk · consult and callback legs', () => {
       kind: 'connect',
       ticket: 'ticket-CAc',
       language: 'es-MX',
-      greeting: null,
+      // Played the moment Ana picks up (ADR 0026).
+      greeting: 'Hola Ana Ruiz, soy Hablo. Estoy en la llamada con Sunrise Clinic y necesitan un dato tuyo.',
     });
     const channel = new RecordingChannel();
     const opened = await front.open({ callSid: 'CAc', from: '+1', ticket: 'ticket-CAc' }, channel);
     if (!opened.ok) throw new Error('not opened');
-    await opened.session.onCallerSpeech('¿Bueno?');
-    expect(channel.replies[0]).toBe(
-      'Hola Ana Ruiz, soy Hablo. Estoy en la llamada con Sunrise Clinic y necesitan un dato tuyo. ¿Cuál es tu fecha de nacimiento?',
-    );
+    await opened.session.onCallerSpeech('¿Sí? Dime.');
+    expect(channel.replies[0]).toBe('¿Cuál es tu fecha de nacimiento?');
     await opened.session.onCallerSpeech('El primero de febrero');
     expect((await missions.findById('ms_1'))?.consults[0]).toMatchObject({
       status: 'answered',

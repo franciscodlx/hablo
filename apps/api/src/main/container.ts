@@ -191,7 +191,13 @@ export function buildContainer(config: Config, overrides: ContainerOverrides = {
       machineDetection: config.OUTBOUND_MACHINE_DETECTION,
     },
   });
-  const broker = new ConsultBroker({ missions, dispatcher, clock: systemClock, logger: log });
+  const broker = new ConsultBroker({
+    missions,
+    dispatcher,
+    clock: systemClock,
+    logger: log,
+    ...(overrides.wait === undefined ? {} : { wait: overrides.wait }),
+  });
   const frontDesk = new CallDesk({
     model,
     missions,

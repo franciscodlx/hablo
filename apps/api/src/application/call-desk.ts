@@ -277,7 +277,16 @@ export class CallDesk {
       return { kind: 'hangup' };
     }
     const language = call.leg === 'mission' ? mission.targetLanguage : mission.requesterLanguage;
-    return this.connect(call.callSid, { kind: call.leg, missionId: mission.id }, language, null);
+    // The person Hablo calls back hears Hablo first, the moment they pick up (ADR 0026): waiting for
+    // their "¿Bueno?" left a callback silent when the line did not carry it. The clinic leg still waits
+    // for the other side, which speaks first (a menu, a greeting).
+    const greeting =
+      call.leg === 'consult'
+        ? consultOpening(mission.requesterLanguage, mission.requesterName, mission.targetName)
+        : call.leg === 'callback'
+          ? callbackOpening(mission.requesterLanguage, mission)
+          : null;
+    return this.connect(call.callSid, { kind: call.leg, missionId: mission.id }, language, greeting);
   }
 
   /** Someone (usually Hablo itself, in demo mode) calls the demo receptionist's number. */
@@ -517,7 +526,7 @@ export class CallDesk {
           ...shared,
           language: mission.requesterLanguage,
           greeting: consultOpening(mission.requesterLanguage, mission.requesterName, mission.targetName),
-          greetingBy: 'session',
+          greetingBy: 'relay',
           tools:
             broker === undefined ? [endCallTool()] : [relayAnswerTool(mission.id, broker), endCallTool()],
           systemPrompt: ({ now }) => consultPrompt(mission, question, now),
@@ -528,7 +537,7 @@ export class CallDesk {
           ...shared,
           language: mission.requesterLanguage,
           greeting: callbackOpening(mission.requesterLanguage, mission),
-          greetingBy: 'session',
+          greetingBy: 'relay',
           tools: [endCallTool()],
           systemPrompt: ({ now }) => callbackPrompt(mission, now),
         };

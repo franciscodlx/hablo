@@ -341,7 +341,12 @@ export class MissionDispatcher {
       from: settings.from,
       answerUrl: settings.answerUrl(mission.id, leg),
       statusCallbackUrl: settings.statusCallbackUrl(mission.id, leg),
-      timeoutSeconds: settings.ringTimeoutSeconds,
+      // A person called back rings longer than a business line: on an international call the phone only
+      // starts ringing several seconds after the dial (ADR 0026).
+      timeoutSeconds:
+        leg === 'mission'
+          ? settings.ringTimeoutSeconds
+          : Math.max(settings.ringTimeoutSeconds, FOLLOW_UP_RING_SECONDS),
       timeLimitSeconds: settings.timeLimitSeconds,
       // Answering-machine detection where it helps (ADR 0026):
       // - the target, to retry a voicemail; never the demo receptionist (Hablo's own number, whose menu
@@ -365,6 +370,9 @@ function detection(
   if (leg === 'callback') return { machineDetection: true, leaveMessage: true };
   return { machineDetection: false };
 }
+
+/** Least ring time for calls to the caller (consult, callback). */
+const FOLLOW_UP_RING_SECONDS = 50;
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
